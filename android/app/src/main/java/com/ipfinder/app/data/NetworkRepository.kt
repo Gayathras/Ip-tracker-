@@ -47,12 +47,12 @@ object NetworkRepository {
             try {
                 val req = Request.Builder().url(url).header("Accept", "application/json").build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) continue
-                    val body = resp.body?.string() ?: continue
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body?.string() ?: return@use
                     val json = JSONObject(body)
 
                     if (url.contains("ipwho.is")) {
-                        if (!json.optBoolean("success", true)) continue
+                        if (!json.optBoolean("success", true)) return@use
                         val conn = json.optJSONObject("connection")
                         val tz = json.optJSONObject("timezone")
                         return@withContext IpMetadata(
@@ -70,7 +70,7 @@ object NetworkRepository {
                             updatedAtMillis = System.currentTimeMillis()
                         )
                     } else {
-                        if (json.optBoolean("error", false)) continue
+                        if (json.optBoolean("error", false)) return@use
                         return@withContext IpMetadata(
                             ip = json.optString("ip", "133.106.193.202"),
                             country = json.optString("country_name", "Unknown"),
