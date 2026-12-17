@@ -33,13 +33,52 @@ object NetworkRepository {
         return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 
+    private fun fetchExplicitIpv4Address(): String? {
+        val v4Endpoints = listOf(
+            "https://api.ipify.org?format=json",
+            "https://v4.ident.me/.json",
+            "https://ipv4.icanhazip.com"
+        )
+        for (ep in v4Endpoints) {
+            try {
+                val req = Request.Builder().url(ep).build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val text = resp.body?.string()?.trim() ?: return@use
+                    val ip = if (text.startsWith("{")) {
+                        val obj = JSONObject(text)
+                        obj.optString("ip").ifBlank { obj.optString("address") }
+                    } else {
+                        text
+                    }
+                    if (ip.isNotBlank() && !ip.contains(":")) {
+                        return ip
+                    }
+                }
+            } catch (_: Exception) {
+                // try next v4-only endpoint
+            }
+        }
+        return null
+    }
+
     suspend fun fetchPublicIpv4(source: String = "auto"): IpMetadata = withContext(Dispatchers.IO) {
         if (source == "fallback") {
             return@withContext IpMetadata(isFallback = true, updatedAtMillis = System.currentTimeMillis())
         }
 
-        val endpoints = when (source) {
-            "ipapi" -> listOf("https://ipapi.co/json/", "https://ipwho.is/")
+        val explicitV4 = fetchExplicitIpv4Address()
+
+        val endpoints = when {
+            explicitV4 != null && source == "ipapi" -> listOf(
+                "https://ipapi.co/$explicitV4/json/",
+                "https://ipwho.is/$explicitV4"
+            )
+            explicitV4 != null -> listOf(
+                "https://ipwho.is/$explicitV4",
+                "https://ipapi.co/$explicitV4/json/"
+            )
+            source == "ipapi" -> listOf("https://ipapi.co/json/", "https://ipwho.is/")
             else -> listOf("https://ipwho.is/", "https://ipapi.co/json/")
         }
 
@@ -53,10 +92,13 @@ object NetworkRepository {
 
                     if (url.contains("ipwho.is")) {
                         if (!json.optBoolean("success", true)) return@use
+                        val returnedIp = json.optString("ip", "")
+                        val finalIp = explicitV4 ?: returnedIp
+                        if (finalIp.isBlank() || finalIp.contains(":")) return@use
                         val conn = json.optJSONObject("connection")
                         val tz = json.optJSONObject("timezone")
                         return@withContext IpMetadata(
-                            ip = json.optString("ip", "133.106.193.202"),
+                            ip = finalIp,
                             country = json.optString("country", "Unknown"),
                             countryCode = json.optString("country_code", ""),
                             region = json.optString("region", ""),
@@ -71,8 +113,11 @@ object NetworkRepository {
                         )
                     } else {
                         if (json.optBoolean("error", false)) return@use
+                        val returnedIp = json.optString("ip", "")
+                        val finalIp = explicitV4 ?: returnedIp
+                        if (finalIp.isBlank() || finalIp.contains(":")) return@use
                         return@withContext IpMetadata(
-                            ip = json.optString("ip", "133.106.193.202"),
+                            ip = finalIp,
                             country = json.optString("country_name", "Unknown"),
                             countryCode = json.optString("country_code", ""),
                             region = json.optString("region", ""),
@@ -90,6 +135,14 @@ object NetworkRepository {
             } catch (_: Exception) {
                 // try next provider
             }
+        }
+
+        if (explicitV4 != null) {
+            return@withContext IpMetadata(
+                ip = explicitV4,
+                isFallback = false,
+                updatedAtMillis = System.currentTimeMillis()
+            )
         }
 
         IpMetadata(isFallback = true, updatedAtMillis = System.currentTimeMillis())

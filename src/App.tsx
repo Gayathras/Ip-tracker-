@@ -4,6 +4,7 @@ import {
   Bookmark,
   Check,
   Home,
+  Loader2,
   Search,
   Settings,
   Wrench,
@@ -147,6 +148,7 @@ export default function App() {
     GLOBAL_REGIONS_BASE.map((r) => ({ ...r, latencyMs: r.estimatedBaselineMs })),
   );
 
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -222,6 +224,7 @@ export default function App() {
       setConnectionDetails(gatherConnectionDetails(v4, v6, trace));
     } finally {
       setIsRefreshing(false);
+      setIsInitialLoading(false);
     }
   }, [settings.dataSource]);
 
@@ -415,9 +418,17 @@ export default function App() {
         <button
           type="button"
           onClick={() => setActiveTab('home')}
-          className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white whitespace-nowrap"
+          className="flex items-center gap-2.5 text-xl font-semibold tracking-tight text-slate-900 dark:text-white whitespace-nowrap"
         >
-          IP Finder
+          <span className="w-7 h-7 rounded-lg bg-[#111318] dark:bg-white flex items-center justify-center shrink-0">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="8" className="stroke-white dark:stroke-[#111318]" strokeWidth="2" />
+              <line x1="4" y1="12" x2="20" y2="12" className="stroke-white/60 dark:stroke-[#111318]/50" strokeWidth="1.5" />
+              <circle cx="12" cy="12" r="2" className="fill-white dark:fill-[#111318]" />
+              <circle cx="17.5" cy="6.5" r="2" fill="#10B981" />
+            </svg>
+          </span>
+          <span>IP Finder</span>
         </button>
 
         <div className="flex items-center gap-1.5">
@@ -443,7 +454,23 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-2">
-        {activeTab === 'home' && (
+        {isInitialLoading && (
+          <div className="min-h-[60vh] flex flex-col items-center justify-center text-center gap-3">
+            <span className="w-14 h-14 rounded-2xl bg-[#111318] dark:bg-white flex items-center justify-center shadow-sm">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="8" className="stroke-white dark:stroke-[#111318]" strokeWidth="2" />
+                <line x1="4" y1="12" x2="20" y2="12" className="stroke-white/60 dark:stroke-[#111318]/50" strokeWidth="1.5" />
+                <circle cx="12" cy="12" r="2" className="fill-white dark:fill-[#111318]" />
+                <circle cx="17.5" cy="6.5" r="2" fill="#10B981" />
+              </svg>
+            </span>
+            <Loader2 className="w-5 h-5 animate-spin text-slate-600 dark:text-slate-300 mt-1" />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              Resolving public IPv4 &amp; network route...
+            </p>
+          </div>
+        )}
+        {!isInitialLoading && activeTab === 'home' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Primary IP Dashboard */}
             <div className="lg:col-span-7">

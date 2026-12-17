@@ -211,35 +211,51 @@ export async function fetchCloudflareTrace(): Promise<CloudflareTraceInfo | null
   }
 }
 
+async function fetchExplicitIpv4(): Promise<string | null> {
+  try {
+    const v4Res = await fetchWithTimeout('https://api.ipify.org?format=json', {}, 3000);
+    if (v4Res.ok) {
+      const v4Json = await v4Res.json();
+      if (v4Json.ip && isValidIpv4(v4Json.ip)) {
+        return v4Json.ip;
+      }
+    }
+  } catch {
+    // try next
+  }
+  try {
+    const identRes = await fetchWithTimeout('https://v4.ident.me/.json', {}, 3000);
+    if (identRes.ok) {
+      const identJson = await identRes.json();
+      if (identJson.ip && isValidIpv4(identJson.ip)) {
+        return identJson.ip;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export async function fetchPublicIpv4(preference: DataSourcePreference = 'auto'): Promise<IpMetadata> {
   if (preference === 'fallback') {
     return { ...FALLBACK_IPV4, updatedAt: Date.now() };
   }
 
+  const explicitV4 = await fetchExplicitIpv4();
+
   const providers: Array<() => Promise<IpMetadata>> =
     preference === 'ipapi'
-      ? [() => fetchFromIpApi(), () => fetchFromIpWho()]
-      : [() => fetchFromIpWho(), () => fetchFromIpApi()];
+      ? [() => fetchFromIpApi(explicitV4 || undefined), () => fetchFromIpWho(explicitV4 || undefined)]
+      : [() => fetchFromIpWho(explicitV4 || undefined), () => fetchFromIpApi(explicitV4 || undefined)];
 
   for (const provider of providers) {
     try {
       const data = await provider();
-      if (data.version === 'IPv4' && data.ip) {
-        return data;
+      if (explicitV4) {
+        return { ...data, ip: explicitV4, version: 'IPv4' };
       }
-      // If primary returned IPv6, try api.ipify.org for explicit IPv4 and enrich
-      if (data.version === 'IPv6') {
-        try {
-          const v4Res = await fetchWithTimeout('https://api.ipify.org?format=json', {}, 3000);
-          if (v4Res.ok) {
-            const v4Json = await v4Res.json();
-            if (v4Json.ip) {
-              return { ...data, ip: v4Json.ip, version: 'IPv4' };
-            }
-          }
-        } catch {
-          // ignore
-        }
+      if (data.version === 'IPv4' && data.ip && isValidIpv4(data.ip)) {
         return data;
       }
     } catch {
@@ -247,23 +263,14 @@ export async function fetchPublicIpv4(preference: DataSourcePreference = 'auto')
     }
   }
 
-  // Last-resort ipify + browser timezone
-  try {
-    const res = await fetchWithTimeout('https://api.ipify.org?format=json', {}, 3000);
-    if (res.ok) {
-      const json = await res.json();
-      if (json.ip) {
-        return {
-          ...FALLBACK_IPV4,
-          ip: json.ip,
-          source: 'ipify.org (partial)',
-          isFallback: false,
-          updatedAt: Date.now(),
-        };
-      }
-    }
-  } catch {
-    // fallback below
+  if (explicitV4) {
+    return {
+      ...FALLBACK_IPV4,
+      ip: explicitV4,
+      source: 'ipify.org (partial)',
+      isFallback: false,
+      updatedAt: Date.now(),
+    };
   }
 
   return { ...FALLBACK_IPV4, updatedAt: Date.now() };

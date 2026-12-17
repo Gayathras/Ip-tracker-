@@ -1,5 +1,6 @@
 package com.ipfinder.app
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -7,18 +8,31 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.glance.appwidget.updateAll
 import com.ipfinder.app.data.*
 import com.ipfinder.app.ui.screens.*
+import com.ipfinder.app.ui.theme.GreenLatency
 import com.ipfinder.app.ui.theme.IPFinderTheme
 import com.ipfinder.app.widget.IpWidget2x2
 import com.ipfinder.app.widget.IpWidget4x1
@@ -35,10 +49,49 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+fun IpFinderBrandLogo(size: Dp = 32.dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.28f))
+            .background(Color(0xFF111318)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(size * 0.68f)) {
+            val radius = this.size.minDimension / 2f
+            val center = Offset(this.size.width / 2f, this.size.height / 2f)
+            drawCircle(
+                color = Color.White,
+                radius = radius * 0.84f,
+                center = center,
+                style = Stroke(width = this.size.minDimension * 0.11f)
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.55f),
+                start = Offset(center.x - radius * 0.84f, center.y),
+                end = Offset(center.x + radius * 0.84f, center.y),
+                strokeWidth = this.size.minDimension * 0.07f
+            )
+            drawCircle(
+                color = Color.White,
+                radius = radius * 0.20f,
+                center = center
+            )
+            drawCircle(
+                color = GreenLatency,
+                radius = radius * 0.20f,
+                center = Offset(center.x + radius * 0.62f, center.y - radius * 0.62f)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IPFinderApp() {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -60,8 +113,19 @@ fun IPFinderApp() {
         )
     }
     var lookupHistory by remember { mutableStateOf<List<LookupHistoryItem>>(emptyList()) }
+    var isInitialLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isPingPaused by remember { mutableStateOf(false) }
+
+    // Keep system status bar clock/icons legible in both Light and Dark mode
+    SideEffect {
+        val window = (view.context as? Activity)?.window
+        if (window != null) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = if (settings.darkTheme) 0xFF0E1015.toInt() else 0xFFF7F8FA.toInt()
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !settings.darkTheme
+        }
+    }
 
     fun copyToClipboard(text: String, label: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -120,6 +184,7 @@ fun IPFinderApp() {
         IpWidget2x2().updateAll(context)
         IpWidget4x1().updateAll(context)
         isRefreshing = false
+        isInitialLoading = false
     }
 
     suspend fun runPingCycle() {
@@ -154,90 +219,131 @@ fun IPFinderApp() {
     }
 
     IPFinderTheme(darkTheme = settings.darkTheme) {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                TopAppBar(
-                    title = { Text("IP Finder", fontWeight = FontWeight.SemiBold) },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+        if (isInitialLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    IpFinderBrandLogo(size = 64.dp)
+                    Text(
+                        text = "IP Finder",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
-                )
-            },
-            bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    val items = listOf(
-                        NavTab.HOME to Icons.Outlined.Home,
-                        NavTab.LOOKUP to Icons.Outlined.Search,
-                        NavTab.PING to Icons.Outlined.ShowChart,
-                        NavTab.TOOLS to Icons.Outlined.Build,
-                        NavTab.SETTINGS to Icons.Outlined.Settings
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    items.forEach { (tab, icon) ->
-                        NavigationBarItem(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            icon = { Icon(icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
-                        )
-                    }
+                    Text(
+                        text = "Resolving public IPv4 & network route...",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-        ) { padding ->
-            Box(modifier = Modifier.padding(padding)) {
-                when (activeTab) {
-                    NavTab.HOME -> HomeScreen(
-                        ipv4 = ipv4,
-                        ipv6 = ipv6,
-                        pingTargets = pingTargets,
-                        globalRegions = globalRegions,
-                        localNet = localNet,
-                        connectionDetails = connectionDetails,
-                        visibleCards = settings.visibleCards,
-                        isRefreshing = isRefreshing,
-                        darkGlassWidget = settings.darkGlassWidget,
-                        showWidgetLatency = settings.showWidgetLatency,
-                        onRefresh = { scope.launch { refreshAll() } },
-                        onCopy = ::copyToClipboard,
-                        onShareSummary = ::shareSummary,
-                        onOpenPingTab = { activeTab = NavTab.PING },
-                        onUpdateVisibleCards = { settings = settings.copy(visibleCards = it) }
-                    )
-
-                    NavTab.LOOKUP -> LookupScreen(
-                        history = lookupHistory,
-                        onAddHistory = { item ->
-                            lookupHistory = listOf(item) + lookupHistory.filterNot { it.query == item.query }
+        } else {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                IpFinderBrandLogo(size = 28.dp)
+                                Text("IP Finder", fontWeight = FontWeight.SemiBold)
+                            }
                         },
-                        onDeleteHistory = { id ->
-                            lookupHistory = lookupHistory.filterNot { it.id == id }
-                        },
-                        onCopy = ::copyToClipboard
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
+                        )
                     )
-
-                    NavTab.PING -> PingScreen(
-                        targets = pingTargets,
-                        globalRegions = globalRegions,
-                        isPaused = isPingPaused,
-                        onTogglePause = { isPingPaused = !isPingPaused },
-                        onPingNow = { scope.launch { runPingCycle() } },
-                        onAddTarget = { host ->
-                            val clean = host.removePrefix("https://").removePrefix("http://").substringBefore("/")
-                            pingTargets = pingTargets + PingTarget(
-                                id = System.currentTimeMillis().toString(),
-                                name = clean,
-                                host = clean,
-                                url = "https://$clean/"
+                },
+                bottomBar = {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        val items = listOf(
+                            NavTab.HOME to Icons.Outlined.Home,
+                            NavTab.LOOKUP to Icons.Outlined.Search,
+                            NavTab.PING to Icons.Outlined.ShowChart,
+                            NavTab.TOOLS to Icons.Outlined.Build,
+                            NavTab.SETTINGS to Icons.Outlined.Settings
+                        )
+                        items.forEach { (tab, icon) ->
+                            NavigationBarItem(
+                                selected = activeTab == tab,
+                                onClick = { activeTab = tab },
+                                icon = { Icon(icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) }
                             )
                         }
-                    )
+                    }
+                }
+            ) { padding ->
+                Box(modifier = Modifier.padding(padding)) {
+                    when (activeTab) {
+                        NavTab.HOME -> HomeScreen(
+                            ipv4 = ipv4,
+                            ipv6 = ipv6,
+                            pingTargets = pingTargets,
+                            globalRegions = globalRegions,
+                            localNet = localNet,
+                            connectionDetails = connectionDetails,
+                            visibleCards = settings.visibleCards,
+                            isRefreshing = isRefreshing,
+                            darkGlassWidget = settings.darkGlassWidget,
+                            showWidgetLatency = settings.showWidgetLatency,
+                            onRefresh = { scope.launch { refreshAll() } },
+                            onCopy = ::copyToClipboard,
+                            onShareSummary = ::shareSummary,
+                            onOpenPingTab = { activeTab = NavTab.PING },
+                            onUpdateVisibleCards = { settings = settings.copy(visibleCards = it) }
+                        )
 
-                    NavTab.TOOLS -> ToolsScreen(onCopy = ::copyToClipboard)
+                        NavTab.LOOKUP -> LookupScreen(
+                            history = lookupHistory,
+                            onAddHistory = { item ->
+                                lookupHistory = listOf(item) + lookupHistory.filterNot { it.query == item.query }
+                            },
+                            onDeleteHistory = { id ->
+                                lookupHistory = lookupHistory.filterNot { it.id == id }
+                            },
+                            onCopy = ::copyToClipboard
+                        )
 
-                    NavTab.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        onUpdate = { settings = it }
-                    )
+                        NavTab.PING -> PingScreen(
+                            targets = pingTargets,
+                            globalRegions = globalRegions,
+                            isPaused = isPingPaused,
+                            onTogglePause = { isPingPaused = !isPingPaused },
+                            onPingNow = { scope.launch { runPingCycle() } },
+                            onAddTarget = { host ->
+                                val clean = host.removePrefix("https://").removePrefix("http://").substringBefore("/")
+                                pingTargets = pingTargets + PingTarget(
+                                    id = System.currentTimeMillis().toString(),
+                                    name = clean,
+                                    host = clean,
+                                    url = "https://$clean/"
+                                )
+                            }
+                        )
+
+                        NavTab.TOOLS -> ToolsScreen(onCopy = ::copyToClipboard)
+
+                        NavTab.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            onUpdate = { settings = it }
+                        )
+                    }
                 }
             }
         }
