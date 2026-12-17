@@ -65,6 +65,10 @@ export interface GlobalRegionNode {
   latencyMs: number | null;
   estimatedBaselineMs: number;
   isEstimated: boolean;
+  lat: number;
+  lon: number;
+  distanceKm: number;
+  lightSpeedMinMs: number;
 }
 
 export interface LocalNetworkInfo {
@@ -115,6 +119,29 @@ export interface DnsRecordResult {
   typeName: string;
   TTL: number;
   data: string;
+}
+
+export interface IpLogEntry {
+  id: string;
+  ip: string;
+  ipv6: string | null;
+  country: string;
+  countryCode: string;
+  isp: string;
+  connectionType: ConnectionType;
+  timestamp: number;
+}
+
+export interface DnsLeakResult {
+  resolverIp: string;
+  resolverProvider: string;
+  country: string;
+  countryCode: string;
+  deviceDns: string[];
+  privateDns: 'On' | 'Off';
+  statusLabel: string;
+  detail: string;
+  checkedAt: number;
 }
 
 export type DataSourcePreference = 'auto' | 'ipwho' | 'ipapi' | 'fallback';

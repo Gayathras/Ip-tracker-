@@ -13,7 +13,7 @@ import { HomeDashboard } from './components/HomeDashboard';
 import { LookupTab } from './components/LookupTab';
 import { PingTab } from './components/PingTab';
 import { SettingsTab } from './components/SettingsTab';
-import { ToolsTab } from './components/ToolsTab';
+import { ToolsTab, ToolSubView } from './components/ToolsTab';
 import { WidgetPreview } from './components/WidgetPreview';
 import {
   FALLBACK_IPV4,
@@ -32,6 +32,7 @@ import {
   ConnectionDetails,
   DashboardCardConfig,
   GlobalRegionNode,
+  IpLogEntry,
   IpMetadata,
   Ipv6Metadata,
   LocalNetworkInfo,
@@ -42,6 +43,7 @@ import {
 
 const SETTINGS_STORAGE_KEY = 'ipfinder_settings_v1';
 const HISTORY_STORAGE_KEY = 'ipfinder_history_v1';
+const IP_LOG_STORAGE_KEY = 'ipfinder_ip_log_v1';
 
 const DEFAULT_CARDS: DashboardCardConfig[] = [
   { id: 'hero_ipv4', label: 'Public IPv4 Summary', visible: true },
@@ -111,10 +113,23 @@ function loadSavedHistory(): LookupHistoryItem[] {
   }
 }
 
+function loadSavedIpLog(): IpLogEntry[] {
+  try {
+    const raw = localStorage.getItem(IP_LOG_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(loadSavedSettings);
   const [history, setHistory] = useState<LookupHistoryItem[]>(loadSavedHistory);
+  const [ipLog, setIpLog] = useState<IpLogEntry[]>(loadSavedIpLog);
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [toolsSubView, setToolsSubView] = useState<ToolSubView>('hub');
   const [lookupSeed, setLookupSeed] = useState<string | undefined>(undefined);
 
   const [ipv4, setIpv4] = useState<IpMetadata>(FALLBACK_IPV4);
@@ -145,7 +160,12 @@ export default function App() {
   const [pingTargets, setPingTargets] = useState<PingTarget[]>(INITIAL_PING_TARGETS);
   const [isPingPaused, setIsPingPaused] = useState(false);
   const [globalRegions, setGlobalRegions] = useState<GlobalRegionNode[]>(
-    GLOBAL_REGIONS_BASE.map((r) => ({ ...r, latencyMs: r.estimatedBaselineMs })),
+    GLOBAL_REGIONS_BASE.map((r) => ({
+      ...r,
+      latencyMs: r.estimatedBaselineMs,
+      distanceKm: Math.round(r.estimatedBaselineMs * 95),
+      lightSpeedMinMs: Math.max(4, Math.round(r.estimatedBaselineMs * 0.95)),
+    })),
   );
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -181,6 +201,14 @@ export default function App() {
       // ignore
     }
   }, [history]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(IP_LOG_STORAGE_KEY, JSON.stringify(ipLog));
+    } catch {
+      // ignore
+    }
+  }, [ipLog]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -224,6 +252,26 @@ export default function App() {
       setLocalNet(localInfo);
       setGlobalRegions(regions);
       setConnectionDetails(gatherConnectionDetails(v4, v6, trace));
+
+      if (!v4.isFallback) {
+        setIpLog((prev) => {
+          const latest = prev[0];
+          if (latest && latest.ip === v4.ip && latest.isp === v4.isp) {
+            return prev;
+          }
+          const entry: IpLogEntry = {
+            id: `${Date.now()}`,
+            ip: v4.ip,
+            ipv6: v6.available ? v6.ip : null,
+            country: v4.country,
+            countryCode: v4.countryCode,
+            isp: v4.isp,
+            connectionType: localInfo.connectionType,
+            timestamp: Date.now(),
+          };
+          return [entry, ...prev].slice(0, 100);
+        });
+      }
     } finally {
       const elapsed = performance.now() - startedAt;
       if (elapsed < 320) {
@@ -572,6 +620,11 @@ export default function App() {
               onAddTarget={handleAddPingTarget}
               onRemoveTarget={handleRemovePingTarget}
               onRetestRegions={() => void handleRetestRegions()}
+              onOpenGlobalAnalysis={() => {
+                setToolsSubView('global_ping');
+                setActiveTab('tools');
+              }}
+              onShareStats={(txt) => void handleCopy(txt, 'Ping statistics')}
             />
           </div>
         )}
@@ -582,7 +635,20 @@ export default function App() {
               ipv4={ipv4}
               localNet={localNet}
               connectionDetails={connectionDetails}
+              globalRegions={globalRegions}
+              ipLog={ipLog}
+              pingTargets={pingTargets}
+              isPingPaused={isPingPaused}
+              initialSubTool={toolsSubView}
+              onSubToolHandled={() => setToolsSubView('hub')}
+              onTogglePingPause={() => setIsPingPaused((p) => !p)}
+              onPingNow={() => void runPingCycle()}
+              onAddPingTarget={handleAddPingTarget}
+              onRemovePingTarget={handleRemovePingTarget}
+              onRetestRegions={() => void handleRetestRegions()}
+              onClearIpLog={() => setIpLog([])}
               onCopy={(txt, lbl) => void handleCopy(txt, lbl)}
+              onShareText={(txt) => void handleCopy(txt, 'Ping statistics')}
             />
           </div>
         )}

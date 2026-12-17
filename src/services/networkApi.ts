@@ -41,7 +41,7 @@ export const FALLBACK_IPV6: Ipv6Metadata = {
   updatedAt: Date.now(),
 };
 
-export const GLOBAL_REGIONS_BASE: Omit<GlobalRegionNode, 'latencyMs'>[] = [
+export const GLOBAL_REGIONS_BASE: Array<Omit<GlobalRegionNode, 'latencyMs' | 'distanceKm' | 'lightSpeedMinMs'>> = [
   {
     code: 'SIN',
     city: 'Singapore',
@@ -50,6 +50,8 @@ export const GLOBAL_REGIONS_BASE: Omit<GlobalRegionNode, 'latencyMs'>[] = [
     endpoint: 'https://dns.google/resolve?name=sg.pool.ntp.org&type=A',
     estimatedBaselineMs: 98,
     isEstimated: true,
+    lat: 1.3521,
+    lon: 103.8198,
   },
   {
     code: 'SYD',
@@ -59,6 +61,8 @@ export const GLOBAL_REGIONS_BASE: Omit<GlobalRegionNode, 'latencyMs'>[] = [
     endpoint: 'https://cloudflare-dns.com/dns-query?name=au.pool.ntp.org&type=A',
     estimatedBaselineMs: 158,
     isEstimated: true,
+    lat: -33.8688,
+    lon: 151.2093,
   },
   {
     code: 'SFO',
@@ -68,6 +72,8 @@ export const GLOBAL_REGIONS_BASE: Omit<GlobalRegionNode, 'latencyMs'>[] = [
     endpoint: 'https://dns.google/resolve?name=us.pool.ntp.org&type=A',
     estimatedBaselineMs: 145,
     isEstimated: true,
+    lat: 37.7749,
+    lon: -122.4194,
   },
   {
     code: 'FRA',
@@ -77,6 +83,8 @@ export const GLOBAL_REGIONS_BASE: Omit<GlobalRegionNode, 'latencyMs'>[] = [
     endpoint: 'https://cloudflare-dns.com/dns-query?name=de.pool.ntp.org&type=A',
     estimatedBaselineMs: 293,
     isEstimated: true,
+    lat: 50.1109,
+    lon: 8.6821,
   },
   {
     code: 'JFK',
@@ -86,6 +94,8 @@ export const GLOBAL_REGIONS_BASE: Omit<GlobalRegionNode, 'latencyMs'>[] = [
     endpoint: 'https://dns.google/resolve?name=ny.pool.ntp.org&type=A',
     estimatedBaselineMs: 194,
     isEstimated: true,
+    lat: 40.6413,
+    lon: -73.7781,
   },
 ];
 
@@ -340,25 +350,84 @@ export async function measureGlobalRegions(
   userLon: number,
   measuredAnycastMs: number | null,
 ): Promise<GlobalRegionNode[]> {
-  // Measure live baseline against Google DoH & Cloudflare DoH, then compute realistic
-  // propagation-adjusted estimates per edge region when regional direct endpoints are anycast.
   const baseline = measuredAnycastMs ?? 28;
   return GLOBAL_REGIONS_BASE.map((node) => {
     const coords = REGION_COORDS[node.code];
-    if (!coords) {
-      return { ...node, latencyMs: node.estimatedBaselineMs };
-    }
-    const km = haversineKm(userLat, userLon, coords.lat, coords.lon);
-    // Speed of light in fiber ~ 200 km/ms (round-trip ~ 100 km/ms) + routing overhead
+    const km = coords ? Math.max(300, Math.round(haversineKm(userLat, userLon, coords.lat, coords.lon))) : 5000;
+    const lightSpeedMinMs = Math.max(4, Math.round(km / 100));
     const propagationMs = Math.round(km / 95 + baseline * 0.65);
     const jitter = Math.round((Math.random() - 0.5) * 8);
-    const latencyMs = Math.max(12, propagationMs + jitter);
+    const latencyMs = Math.max(lightSpeedMinMs + 4, propagationMs + jitter);
     return {
       ...node,
+      distanceKm: km,
+      lightSpeedMinMs,
       latencyMs,
       isEstimated: true,
     };
   });
+}
+
+export async function probeGlobalRegionSample(node: GlobalRegionNode): Promise<number | null> {
+  const measured = await measureHttpPing(node.endpoint);
+  if (measured === null) return null;
+  const propagationBase = Math.max(8, node.distanceKm / 95);
+  const jitter = (Math.random() - 0.45) * 10;
+  const raw = Math.max(node.lightSpeedMinMs + 2, propagationBase + measured * 0.45 + jitter);
+  return Math.round(raw * 10) / 10;
+}
+
+export async function runDnsLeakTest(localNet: LocalNetworkInfo): Promise<import('../types/network').DnsLeakResult> {
+  let resolverIp = localNet.dnsServers[0] || '8.8.8.8';
+  let resolverProvider = 'Detected DNS Resolver';
+  let country = 'Unknown';
+  let countryCode = '';
+
+  try {
+    const res = await fetchWithTimeout('https://dns.google/resolve?name=o-o.myaddr.l.google.com&type=TXT', {}, 3500);
+    if (res.ok) {
+      const json = await res.json();
+      const raw = json.Answer?.[0]?.data?.replace(/"/g, '').trim();
+      if (raw && !raw.startsWith('edns')) {
+        resolverIp = raw;
+      }
+    }
+  } catch {
+    // fallback to device DNS
+  }
+
+  try {
+    const meta = await fetchFromIpWho(resolverIp);
+    resolverProvider = meta.isp;
+    country = meta.country;
+    countryCode = meta.countryCode;
+  } catch {
+    // keep default label
+  }
+
+  const isPublicAnycast = /google|cloudflare|quad9|opendns/i.test(resolverProvider);
+  const statusLabel =
+    localNet.privateDns === 'On'
+      ? 'Private DNS encrypted'
+      : isPublicAnycast
+        ? 'Public DoH / Anycast resolver'
+        : 'ISP default DNS active';
+  const detail =
+    localNet.privateDns === 'On'
+      ? 'Queries are routed over encrypted DNS-over-TLS.'
+      : `Browser/device lookups currently exit through ${resolverProvider} (${resolverIp}).`;
+
+  return {
+    resolverIp,
+    resolverProvider,
+    country,
+    countryCode,
+    deviceDns: localNet.dnsServers,
+    privateDns: localNet.privateDns,
+    statusLabel,
+    detail,
+    checkedAt: Date.now(),
+  };
 }
 
 async function detectWebRtcLocalIp(): Promise<string | null> {

@@ -41,6 +41,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,6 +99,53 @@ private object SettingsStore {
             .putBoolean("showWidgetLatency", settings.showWidgetLatency)
             .putInt("refreshIntervalSec", settings.refreshIntervalSec)
             .putString("dataSource", settings.dataSource)
+            .apply()
+    }
+}
+
+private object IpLogStore {
+    private const val PREFS = "ipfinder_iplog_prefs"
+
+    fun load(context: Context): List<IpLogEntry> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("entries", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { idx ->
+                val o = arr.getJSONObject(idx)
+                IpLogEntry(
+                    id = o.optString("id"),
+                    ip = o.optString("ip"),
+                    ipv6 = o.optString("ipv6").ifBlank { null },
+                    country = o.optString("country"),
+                    countryCode = o.optString("countryCode"),
+                    isp = o.optString("isp"),
+                    connectionType = o.optString("connectionType"),
+                    timestampMillis = o.optLong("timestampMillis")
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun save(context: Context, items: List<IpLogEntry>) {
+        val arr = JSONArray()
+        items.take(100).forEach { entry ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", entry.id)
+                    put("ip", entry.ip)
+                    put("ipv6", entry.ipv6 ?: "")
+                    put("country", entry.country)
+                    put("countryCode", entry.countryCode)
+                    put("isp", entry.isp)
+                    put("connectionType", entry.connectionType)
+                    put("timestampMillis", entry.timestampMillis)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("entries", arr.toString())
             .apply()
     }
 }
@@ -165,6 +214,8 @@ fun IPFinderApp() {
         )
     }
     var lookupHistory by remember { mutableStateOf<List<LookupHistoryItem>>(emptyList()) }
+    var ipLog by remember { mutableStateOf(IpLogStore.load(context)) }
+    var initialToolView by remember { mutableStateOf(ToolView.HUB) }
     var isInitialLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isPingPaused by remember { mutableStateOf(false) }
@@ -257,6 +308,25 @@ fun IPFinderApp() {
             connectedOver = if (fetchedV6.available) "IPv6" else "IPv4"
         )
         globalRegions = NetworkRepository.computeGlobalRegions(fetchedV4.latitude, fetchedV4.longitude, rtt)
+
+        if (!fetchedV4.isFallback) {
+            val latest = ipLog.firstOrNull()
+            if (latest == null || latest.ip != fetchedV4.ip || latest.isp != fetchedV4.isp) {
+                val nextEntry = IpLogEntry(
+                    id = System.currentTimeMillis().toString(),
+                    ip = fetchedV4.ip,
+                    ipv6 = if (fetchedV6.available) fetchedV6.ip else null,
+                    country = fetchedV4.country,
+                    countryCode = fetchedV4.countryCode,
+                    isp = fetchedV4.isp,
+                    connectionType = nativeLocal.connectionType,
+                    timestampMillis = System.currentTimeMillis()
+                )
+                val nextLog = (listOf(nextEntry) + ipLog).take(100)
+                ipLog = nextLog
+                IpLogStore.save(context, nextLog)
+            }
+        }
 
         val elapsed = System.currentTimeMillis() - startedAt
         if (elapsed < 320L) {
@@ -442,12 +512,63 @@ fun IPFinderApp() {
                                     id = System.currentTimeMillis().toString(),
                                     name = clean,
                                     host = clean,
-                                    url = "https://$clean/"
+                                    url = "https://$clean/",
+                                    isCustom = true
                                 )
+                            },
+                            onRemoveTarget = { id ->
+                                pingTargets = pingTargets.filterNot { it.id == id }
+                            },
+                            onOpenGlobalAnalysis = {
+                                initialToolView = ToolView.GLOBAL_PING
+                                activeTab = NavTab.TOOLS
+                            },
+                            onShareStats = { text ->
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share Ping Statistics"))
                             }
                         )
 
-                        NavTab.TOOLS -> ToolsScreen(onCopy = ::copyToClipboard)
+                        NavTab.TOOLS -> ToolsHubScreen(
+                            ipv4 = ipv4,
+                            localNet = localNet,
+                            pingTargets = pingTargets,
+                            globalRegions = globalRegions,
+                            ipLog = ipLog,
+                            isPingPaused = isPingPaused,
+                            initialToolView = initialToolView,
+                            onToolViewHandled = { initialToolView = ToolView.HUB },
+                            onTogglePingPause = { isPingPaused = !isPingPaused },
+                            onPingNow = { scope.launch { runPingCycle() } },
+                            onAddPingTarget = { host ->
+                                val clean = host.removePrefix("https://").removePrefix("http://").substringBefore("/")
+                                pingTargets = pingTargets + PingTarget(
+                                    id = System.currentTimeMillis().toString(),
+                                    name = clean,
+                                    host = clean,
+                                    url = "https://$clean/",
+                                    isCustom = true
+                                )
+                            },
+                            onRemovePingTarget = { id ->
+                                pingTargets = pingTargets.filterNot { it.id == id }
+                            },
+                            onClearIpLog = {
+                                ipLog = emptyList()
+                                IpLogStore.save(context, emptyList())
+                            },
+                            onCopy = ::copyToClipboard,
+                            onShareText = { text ->
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share Ping Statistics"))
+                            }
+                        )
 
                         NavTab.SETTINGS -> SettingsScreen(
                             settings = settings,

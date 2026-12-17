@@ -53,12 +53,50 @@ data class PingTarget(
     val isCustom: Boolean = false
 )
 
+enum class ToolView(val title: String) {
+    HUB("Tools"),
+    LIVE_PING("Live ping"),
+    GLOBAL_PING("Global ping analysis"),
+    DNS_LEAK("DNS leak test"),
+    IP_LOG("IP address log"),
+    SUBNET("Subnet calculator"),
+    DNS_LOOKUP("DNS lookup")
+}
+
+data class IpLogEntry(
+    val id: String,
+    val ip: String,
+    val ipv6: String? = null,
+    val country: String,
+    val countryCode: String,
+    val isp: String,
+    val connectionType: String,
+    val timestampMillis: Long
+)
+
+data class DnsLeakResult(
+    val resolverIp: String,
+    val resolverProvider: String,
+    val country: String,
+    val countryCode: String,
+    val deviceDns: List<String>,
+    val isPrivateDns: Boolean,
+    val privateDnsMode: String,
+    val statusLabel: String,
+    val detail: String,
+    val checkedAtMillis: Long
+)
+
 data class GlobalRegionNode(
     val code: String,
     val city: String,
     val country: String,
     val countryCode: String,
-    val latencyMs: Int
+    val latencyMs: Int,
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
+    val distanceKm: Int = 5000,
+    val lightSpeedMinMs: Int = 50
 )
 
 data class LocalNetworkInfo(
