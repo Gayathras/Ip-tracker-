@@ -206,6 +206,7 @@ export default function App() {
 
   const refreshNetworkState = useCallback(async () => {
     setIsRefreshing(true);
+    const startedAt = performance.now();
     try {
       const [v4, trace] = await Promise.all([
         fetchPublicIpv4(settings.dataSource),
@@ -224,6 +225,10 @@ export default function App() {
       setGlobalRegions(regions);
       setConnectionDetails(gatherConnectionDetails(v4, v6, trace));
     } finally {
+      const elapsed = performance.now() - startedAt;
+      if (elapsed < 320) {
+        await new Promise((r) => window.setTimeout(r, 320 - elapsed));
+      }
       setIsRefreshing(false);
       setIsInitialLoading(false);
       setCountdownSec(settings.refreshIntervalSec);

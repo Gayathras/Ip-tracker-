@@ -233,6 +233,7 @@ fun IPFinderApp() {
 
     suspend fun refreshAll() = coroutineScope {
         isRefreshing = true
+        val startedAt = System.currentTimeMillis()
         val v4Deferred = async { NetworkRepository.fetchPublicIpv4(settings.dataSource) }
         val traceDeferred = async { NetworkRepository.fetchCloudflareTrace() }
 
@@ -256,6 +257,11 @@ fun IPFinderApp() {
             connectedOver = if (fetchedV6.available) "IPv6" else "IPv4"
         )
         globalRegions = NetworkRepository.computeGlobalRegions(fetchedV4.latitude, fetchedV4.longitude, rtt)
+
+        val elapsed = System.currentTimeMillis() - startedAt
+        if (elapsed < 320L) {
+            delay(320L - elapsed)
+        }
 
         isRefreshing = false
         isInitialLoading = false

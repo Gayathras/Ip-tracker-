@@ -1,5 +1,16 @@
 package com.ipfinder.app.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,7 +42,11 @@ import com.ipfinder.app.data.*
 import com.ipfinder.app.ui.theme.GreenLatency
 import com.ipfinder.app.ui.theme.MonoTextStyle
 import com.ipfinder.app.ui.theme.latencyColor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.random.Random
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     ipv4: IpMetadata,
@@ -53,83 +70,143 @@ fun HomeScreen(
 ) {
     var showCustomizeDialog by remember { mutableStateOf(false) }
     var showTimerDialog by remember { mutableStateOf(false) }
+    var refreshCycle by remember { mutableIntStateOf(1) }
+    var wasRefreshing by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    LaunchedEffect(isRefreshing) {
+        if (isRefreshing) {
+            wasRefreshing = true
+        } else if (wasRefreshing) {
+            wasRefreshing = false
+            refreshCycle += 1
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize()
     ) {
-        visibleCards.forEach { cardId ->
-            when (cardId) {
-                CardId.HERO_IPV4 -> item(key = "hero") {
-                    HeroIpv4Section(
-                        ipv4 = ipv4,
-                        localNet = localNet,
-                        isRefreshing = isRefreshing,
-                        refreshIntervalSec = refreshIntervalSec,
-                        countdownSec = countdownSec,
-                        onRefresh = onRefresh,
-                        onOpenTimerDialog = { showTimerDialog = true },
-                        onCopy = onCopy,
-                        onShareSummary = onShareSummary
-                    )
-                }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            visibleCards.forEachIndexed { layerIdx, cardId ->
+                when (cardId) {
+                    CardId.HERO_IPV4 -> item(key = "hero") {
+                        AnimatedLayerCard(
+                            layerIndex = layerIdx,
+                            refreshCycle = refreshCycle,
+                            isRefreshing = isRefreshing
+                        ) {
+                            HeroIpv4Section(
+                                ipv4 = ipv4,
+                                localNet = localNet,
+                                isRefreshing = isRefreshing,
+                                refreshCycle = refreshCycle,
+                                refreshIntervalSec = refreshIntervalSec,
+                                countdownSec = countdownSec,
+                                onRefresh = onRefresh,
+                                onOpenTimerDialog = { showTimerDialog = true },
+                                onCopy = onCopy,
+                                onShareSummary = onShareSummary
+                            )
+                        }
+                    }
 
-                CardId.IPV6 -> item(key = "ipv6") {
-                    Ipv6Section(ipv6 = ipv6, onCopy = onCopy)
-                }
+                    CardId.IPV6 -> item(key = "ipv6") {
+                        AnimatedLayerCard(
+                            layerIndex = layerIdx,
+                            refreshCycle = refreshCycle,
+                            isRefreshing = isRefreshing
+                        ) {
+                            Ipv6Section(ipv6 = ipv6, onCopy = onCopy)
+                        }
+                    }
 
-                CardId.LIVE_PING -> item(key = "ping") {
-                    LivePingSection(
-                        targets = pingTargets.take(2),
-                        onOpenPingTab = onOpenPingTab
-                    )
-                }
+                    CardId.LIVE_PING -> item(key = "ping") {
+                        AnimatedLayerCard(
+                            layerIndex = layerIdx,
+                            refreshCycle = refreshCycle,
+                            isRefreshing = isRefreshing
+                        ) {
+                            LivePingSection(
+                                targets = pingTargets.take(2),
+                                onOpenPingTab = onOpenPingTab
+                            )
+                        }
+                    }
 
-                CardId.GLOBAL_LATENCY -> item(key = "global") {
-                    GlobalLatencySection(regions = globalRegions)
-                }
+                    CardId.GLOBAL_LATENCY -> item(key = "global") {
+                        AnimatedLayerCard(
+                            layerIndex = layerIdx,
+                            refreshCycle = refreshCycle,
+                            isRefreshing = isRefreshing
+                        ) {
+                            GlobalLatencySection(regions = globalRegions)
+                        }
+                    }
 
-                CardId.LOCAL_NETWORK -> item(key = "local") {
-                    LocalNetworkSection(localNet = localNet)
-                }
+                    CardId.LOCAL_NETWORK -> item(key = "local") {
+                        AnimatedLayerCard(
+                            layerIndex = layerIdx,
+                            refreshCycle = refreshCycle,
+                            isRefreshing = isRefreshing
+                        ) {
+                            LocalNetworkSection(localNet = localNet)
+                        }
+                    }
 
-                CardId.CONNECTION_DETAILS -> item(key = "conn") {
-                    ConnectionDetailsSection(details = connectionDetails)
+                    CardId.CONNECTION_DETAILS -> item(key = "conn") {
+                        AnimatedLayerCard(
+                            layerIndex = layerIdx,
+                            refreshCycle = refreshCycle,
+                            isRefreshing = isRefreshing
+                        ) {
+                            ConnectionDetailsSection(details = connectionDetails)
+                        }
+                    }
                 }
             }
-        }
 
-        // Live Home Screen Widget Preview
-        item(key = "widget_preview") {
-            Spacer(modifier = Modifier.height(12.dp))
-            InAppWidgetPreviewCard(
-                ipv4 = ipv4,
-                localNet = localNet,
-                connectionDetails = connectionDetails,
-                livePingMs = pingTargets.firstOrNull()?.currentMs,
-                darkGlass = darkGlassWidget,
-                showLatency = showWidgetLatency,
-                onCopyIp = { onCopy(ipv4.ip, "Widget IP") },
-                onRefresh = onRefresh
-            )
-        }
-
-        item(key = "customize_btn") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TextButton(onClick = { showCustomizeDialog = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.DashboardCustomize,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+            // Live Home Screen Widget Preview
+            item(key = "widget_preview") {
+                AnimatedLayerCard(
+                    layerIndex = visibleCards.size,
+                    refreshCycle = refreshCycle,
+                    isRefreshing = isRefreshing
+                ) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    InAppWidgetPreviewCard(
+                        ipv4 = ipv4,
+                        localNet = localNet,
+                        connectionDetails = connectionDetails,
+                        livePingMs = pingTargets.firstOrNull()?.currentMs,
+                        darkGlass = darkGlassWidget,
+                        showLatency = showWidgetLatency,
+                        onCopyIp = { onCopy(ipv4.ip, "Widget IP") },
+                        onRefresh = onRefresh
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Customize Home", fontWeight = FontWeight.Medium)
+                }
+            }
+
+            item(key = "customize_btn") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TextButton(onClick = { showCustomizeDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.DashboardCustomize,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Customize Home", fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -158,10 +235,210 @@ fun HomeScreen(
 }
 
 @Composable
+private fun AnimatedLayerCard(
+    layerIndex: Int,
+    refreshCycle: Int,
+    isRefreshing: Boolean,
+    content: @Composable () -> Unit
+) {
+    val offsetY = remember { Animatable(24f) }
+    val layerAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(refreshCycle) {
+        offsetY.snapTo(22f)
+        layerAlpha.snapTo(0.2f)
+        delay(layerIndex * 55L)
+        launch {
+            offsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+        layerAlpha.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "layerShimmer")
+    val shimmerAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.58f,
+        targetValue = 0.96f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmerPulse"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .graphicsLayer {
+                translationY = offsetY.value
+                alpha = if (isRefreshing) shimmerAlpha else layerAlpha.value
+            }
+    ) {
+        if (isRefreshing) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .padding(bottom = 2.dp)
+                    .clip(CircleShape),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun AnimatedIpv4Address(
+    ip: String,
+    isRefreshing: Boolean,
+    refreshCycle: Int,
+    onCopy: () -> Unit
+) {
+    val octets = remember(ip) { ip.split(".") }
+    if (octets.size != 4) {
+        Text(
+            text = ip,
+            style = MonoTextStyle.copy(fontSize = 29.sp, fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.clickable { onCopy() }
+        )
+        return
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCopy() },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        octets.forEachIndexed { index, targetOctet ->
+            SpinningOctetSegment(
+                targetOctet = targetOctet,
+                index = index,
+                isRefreshing = isRefreshing,
+                refreshCycle = refreshCycle
+            )
+            if (index < 3) {
+                Text(
+                    text = ".",
+                    style = MonoTextStyle.copy(fontSize = 29.sp, fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpinningOctetSegment(
+    targetOctet: String,
+    index: Int,
+    isRefreshing: Boolean,
+    refreshCycle: Int
+) {
+    var displayed by remember { mutableStateOf(targetOctet) }
+    var settled by remember { mutableStateOf(false) }
+    var flashLocked by remember { mutableStateOf(false) }
+    val spinOffsetY = remember { Animatable(0f) }
+    val popScale = remember { Animatable(1f) }
+
+    LaunchedEffect(targetOctet, isRefreshing, refreshCycle) {
+        if (isRefreshing) {
+            settled = false
+            flashLocked = false
+            while (true) {
+                displayed = when (targetOctet.length) {
+                    1 -> Random.nextInt(1, 9).toString()
+                    2 -> Random.nextInt(10, 99).toString()
+                    else -> Random.nextInt(100, 255).toString()
+                }
+                spinOffsetY.snapTo(-10f)
+                spinOffsetY.animateTo(0f, tween(durationMillis = 42))
+                delay(20L)
+            }
+        } else {
+            settled = false
+            flashLocked = false
+            val steps = 4 + index * 3
+            repeat(steps) {
+                displayed = when (targetOctet.length) {
+                    1 -> Random.nextInt(1, 9).toString()
+                    2 -> Random.nextInt(10, 99).toString()
+                    else -> Random.nextInt(100, 255).toString()
+                }
+                spinOffsetY.snapTo(12f)
+                spinOffsetY.animateTo(0f, tween(durationMillis = 36))
+                delay(12L)
+            }
+            displayed = targetOctet
+            settled = true
+            flashLocked = true
+            spinOffsetY.snapTo(-18f)
+            popScale.snapTo(1.14f)
+            spinOffsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.56f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            popScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.62f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            delay(260L)
+            flashLocked = false
+        }
+    }
+
+    val textColor by animateColorAsState(
+        targetValue = when {
+            !settled -> MaterialTheme.colorScheme.onSurfaceVariant
+            flashLocked -> GreenLatency
+            else -> MaterialTheme.colorScheme.onBackground
+        },
+        animationSpec = tween(durationMillis = 280),
+        label = "octetColor"
+    )
+
+    Text(
+        text = displayed,
+        style = MonoTextStyle.copy(fontSize = 29.sp, fontWeight = FontWeight.Bold),
+        color = textColor,
+        maxLines = 1,
+        modifier = Modifier.graphicsLayer {
+            translationY = spinOffsetY.value
+            scaleX = popScale.value
+            scaleY = popScale.value
+        }
+    )
+}
+
+@Composable
 private fun HeroIpv4Section(
     ipv4: IpMetadata,
     localNet: LocalNetworkInfo,
     isRefreshing: Boolean,
+    refreshCycle: Int,
     refreshIntervalSec: Int,
     countdownSec: Int,
     onRefresh: () -> Unit,
@@ -219,10 +496,11 @@ private fun HeroIpv4Section(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        Text(
-            text = ipv4.ip,
-            style = MonoTextStyle.copy(fontSize = 30.sp, fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
+        AnimatedIpv4Address(
+            ip = ipv4.ip,
+            isRefreshing = isRefreshing,
+            refreshCycle = refreshCycle,
+            onCopy = { onCopy(ipv4.ip, "IPv4 address") }
         )
 
         Spacer(modifier = Modifier.height(6.dp))

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -56,6 +56,140 @@ interface HomeDashboardProps {
   onOpenPingTab: () => void;
 }
 
+interface SpinningOctetProps {
+  target: string;
+  index: number;
+  isRefreshing: boolean;
+  refreshCycle: number;
+}
+
+function randomDigitsFor(target: string): string {
+  if (target.length <= 1) return String(Math.floor(1 + Math.random() * 8));
+  if (target.length === 2) return String(Math.floor(10 + Math.random() * 89));
+  return String(Math.floor(100 + Math.random() * 155));
+}
+
+const SpinningOctet: React.FC<SpinningOctetProps> = ({
+  target,
+  index,
+  isRefreshing,
+  refreshCycle,
+}) => {
+  const [displayed, setDisplayed] = useState<string>(target);
+  const [locked, setLocked] = useState<boolean>(true);
+  const [flash, setFlash] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timerId: number | null = null;
+    let flashId: number | null = null;
+
+    if (isRefreshing) {
+      setLocked(false);
+      setFlash(false);
+      timerId = window.setInterval(() => {
+        if (!cancelled) {
+          setDisplayed(randomDigitsFor(target));
+        }
+      }, 48);
+      return () => {
+        cancelled = true;
+        if (timerId !== null) window.clearInterval(timerId);
+      };
+    }
+
+    setLocked(false);
+    setFlash(false);
+    const totalSteps = 4 + index * 3;
+    let step = 0;
+
+    timerId = window.setInterval(() => {
+      if (cancelled) return;
+      step += 1;
+      if (step < totalSteps) {
+        setDisplayed(randomDigitsFor(target));
+      } else {
+        if (timerId !== null) window.clearInterval(timerId);
+        setDisplayed(target);
+        setLocked(true);
+        setFlash(true);
+        flashId = window.setTimeout(() => {
+          if (!cancelled) setFlash(false);
+        }, 300);
+      }
+    }, 45);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearInterval(timerId);
+      if (flashId !== null) window.clearTimeout(flashId);
+    };
+  }, [target, index, isRefreshing, refreshCycle]);
+
+  return (
+    <span
+      key={locked ? `locked-${refreshCycle}-${index}-${target}` : `spin-${index}`}
+      className={`inline-block font-mono tabular-nums transition-colors duration-200 ${
+        locked ? 'animate-octet-settle' : 'opacity-65'
+      } ${
+        flash
+          ? 'text-emerald-500 dark:text-emerald-400'
+          : 'text-[#111318] dark:text-white'
+      }`}
+    >
+      {displayed}
+    </span>
+  );
+};
+
+interface AnimatedIpv4DisplayProps {
+  ip: string;
+  isRefreshing: boolean;
+  refreshCycle: number;
+  onCopy: () => void;
+}
+
+const AnimatedIpv4Display: React.FC<AnimatedIpv4DisplayProps> = ({
+  ip,
+  isRefreshing,
+  refreshCycle,
+  onCopy,
+}) => {
+  const octets = ip.split('.');
+  if (octets.length !== 4) {
+    return (
+      <h1
+        onClick={onCopy}
+        className="font-mono tabular-nums text-[30px] sm:text-[36px] font-bold tracking-tight text-[#111318] dark:text-white leading-tight break-all cursor-pointer"
+      >
+        {ip}
+      </h1>
+    );
+  }
+
+  return (
+    <h1
+      onClick={onCopy}
+      title="Tap to copy IPv4 address"
+      className="font-mono tabular-nums text-[28px] sm:text-[36px] font-bold tracking-tight leading-tight flex items-center flex-wrap cursor-pointer select-all"
+    >
+      {octets.map((octet, idx) => (
+        <React.Fragment key={idx}>
+          <SpinningOctet
+            target={octet}
+            index={idx}
+            isRefreshing={isRefreshing}
+            refreshCycle={refreshCycle}
+          />
+          {idx < 3 && (
+            <span className="text-slate-400 dark:text-slate-500 mx-[1px]">.</span>
+          )}
+        </React.Fragment>
+      ))}
+    </h1>
+  );
+};
+
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   ipv4,
   ipv6,
@@ -83,6 +217,56 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [showCustomizeModal, setShowCustomizeModal] = useState(false);
   const [showTimerModal, setShowTimerModal] = useState(false);
   const [draftTimerSec, setDraftTimerSec] = useState<number>(refreshIntervalSec);
+
+  const [refreshCycle, setRefreshCycle] = useState<number>(1);
+  const wasRefreshingRef = useRef<boolean>(false);
+
+  // Pull-to-refresh touch state
+  const touchStartYRef = useRef<number | null>(null);
+  const [pullDistance, setPullDistance] = useState<number>(0);
+  const PULL_THRESHOLD = 64;
+
+  useEffect(() => {
+    if (isRefreshing) {
+      wasRefreshingRef.current = true;
+    } else if (wasRefreshingRef.current) {
+      wasRefreshingRef.current = false;
+      setRefreshCycle((c) => c + 1);
+    }
+  }, [isRefreshing]);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (window.scrollY <= 2 && !isRefreshing) {
+      touchStartYRef.current = e.touches[0].clientY;
+    } else {
+      touchStartYRef.current = null;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (touchStartYRef.current === null || isRefreshing) return;
+    if (window.scrollY > 2) {
+      touchStartYRef.current = null;
+      setPullDistance(0);
+      return;
+    }
+    const delta = e.touches[0].clientY - touchStartYRef.current;
+    if (delta > 0) {
+      // Elastic resistance curve
+      const damped = Math.min(96, delta * 0.52);
+      setPullDistance(damped);
+    } else {
+      setPullDistance(0);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (pullDistance >= PULL_THRESHOLD && !isRefreshing) {
+      onRefresh();
+    }
+    touchStartYRef.current = null;
+    setPullDistance(0);
+  };
 
   const toggleMenu = (id: CardId) => {
     setOpenMenu((prev) => (prev === id ? null : id));
@@ -189,10 +373,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
             </div>
 
-            {/* Hero IPv4 Monospace Address */}
-            <h1 className="font-mono tabular-nums text-[30px] sm:text-[36px] font-bold tracking-tight text-[#111318] dark:text-white leading-tight break-all">
-              {ipv4.ip}
-            </h1>
+            {/* Hero IPv4 Monospace Address with Octet Spin & Set */}
+            <AnimatedIpv4Display
+              ip={ipv4.ip}
+              isRefreshing={isRefreshing}
+              refreshCycle={refreshCycle}
+              onCopy={() => onCopy(ipv4.ip, 'IPv4 address')}
+            />
 
             {/* Country + ISP */}
             <div className="mt-2 space-y-0.5">
@@ -638,9 +825,64 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     }
   };
 
+  const visibleCards = cards.filter((c) => c.visible);
+
   return (
-    <div>
-      {cards.map(renderCard)}
+    <div
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+    >
+      {/* Pull-to-refresh spring indicator */}
+      {(pullDistance > 4 || isRefreshing) && (
+        <div
+          className="overflow-hidden transition-all duration-200 flex items-center justify-center"
+          style={{
+            height: isRefreshing ? 44 : Math.round(pullDistance),
+            opacity: isRefreshing ? 1 : Math.min(1, pullDistance / 48),
+          }}
+        >
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white dark:bg-[#181C26] border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 shadow-sm">
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-emerald-500 ${
+                isRefreshing ? 'animate-spin' : 'transition-transform duration-150'
+              }`}
+              style={
+                !isRefreshing
+                  ? { transform: `rotate(${Math.min(180, (pullDistance / PULL_THRESHOLD) * 180)}deg)` }
+                  : undefined
+              }
+            />
+            <span>
+              {isRefreshing
+                ? 'Refreshing network route...'
+                : pullDistance >= PULL_THRESHOLD
+                  ? 'Release to refresh'
+                  : 'Pull down to refresh'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      <div>
+        {visibleCards.map((card, layerIdx) => (
+          <div
+            key={`${card.id}-${refreshCycle}`}
+            style={{ animationDelay: `${layerIdx * 55}ms` }}
+            className={`relative animate-layer-reveal transition-opacity duration-200 ${
+              isRefreshing ? 'opacity-75' : 'opacity-100'
+            }`}
+          >
+            {isRefreshing && (
+              <div className="h-[2px] w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-800 mb-1">
+                <div className="h-full w-1/3 rounded-full bg-emerald-500/80 animate-shimmer-bar" />
+              </div>
+            )}
+            {renderCard(card)}
+          </div>
+        ))}
+      </div>
 
       {/* Centered Customize Home Footer Button */}
       <div className="pt-6 pb-2 flex justify-center">
