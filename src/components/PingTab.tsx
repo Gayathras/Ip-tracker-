@@ -121,26 +121,31 @@ export const PingTab: React.FC<PingTabProps> = ({
     return { x, y, val: s.latencyMs };
   });
 
-  // Build segments splitting on timeouts
+  // Build line & area segments splitting cleanly on timeouts
   const polylineSegments: string[] = [];
-  let currentSeg: string[] = [];
+  const areaPaths: string[] = [];
+  let currentSeg: Array<{ x: number; y: number }> = [];
+  const flushSegment = () => {
+    if (currentSeg.length === 0) return;
+    if (currentSeg.length >= 2) {
+      polylineSegments.push(currentSeg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
+      const baseY = chartH - padBottom;
+      areaPaths.push(
+        `M ${currentSeg[0].x.toFixed(1)} ${baseY} ` +
+          currentSeg.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
+          ` L ${currentSeg[currentSeg.length - 1].x.toFixed(1)} ${baseY} Z`,
+      );
+    }
+    currentSeg = [];
+  };
   for (const pt of points) {
     if (pt.y !== null) {
-      currentSeg.push(`${pt.x.toFixed(1)},${pt.y.toFixed(1)}`);
-    } else if (currentSeg.length > 0) {
-      polylineSegments.push(currentSeg.join(' '));
-      currentSeg = [];
+      currentSeg.push({ x: pt.x, y: pt.y });
+    } else {
+      flushSegment();
     }
   }
-  if (currentSeg.length > 0) polylineSegments.push(currentSeg.join(' '));
-
-  const validPoints = points.filter((p): p is { x: number; y: number; val: number } => p.y !== null);
-  const areaPath =
-    validPoints.length >= 2
-      ? `M ${validPoints[0].x.toFixed(1)} ${chartH - padBottom} ` +
-        validPoints.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
-        ` L ${validPoints[validPoints.length - 1].x.toFixed(1)} ${chartH - padBottom} Z`
-      : '';
+  flushSegment();
 
   const isTimedOut = activeTarget?.samples.length
     ? activeTarget.samples[activeTarget.samples.length - 1].latencyMs === null
@@ -267,7 +272,9 @@ export const PingTab: React.FC<PingTabProps> = ({
                   />
                 ) : null,
               )}
-              {areaPath && <path d={areaPath} fill="url(#pingAreaGrad)" />}
+              {areaPaths.map((d, idx) => (
+                <path key={`area-${idx}`} d={d} fill="url(#pingAreaGrad)" />
+              ))}
               {polylineSegments.map((pts, idx) => (
                 <polyline
                   key={idx}

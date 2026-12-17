@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { HomeDashboard } from './components/HomeDashboard';
 import { LookupTab } from './components/LookupTab';
+import { OfflinePage } from './components/OfflinePage';
 import { PingTab } from './components/PingTab';
 import { SettingsTab } from './components/SettingsTab';
 import { ToolsTab, ToolSubView } from './components/ToolsTab';
@@ -170,10 +171,34 @@ export default function App() {
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(true);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [previewOffline, setPreviewOffline] = useState(false);
+  const [offlineToolsBypass, setOfflineToolsBypass] = useState(false);
   const [countdownSec, setCountdownSec] = useState<number>(settings.refreshIntervalSec);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      setOfflineToolsBypass(false);
+      void refreshNetworkState();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setOfflineToolsBypass(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync Tailwind dark class
   useEffect(() => {
@@ -282,6 +307,10 @@ export default function App() {
       setCountdownSec(settings.refreshIntervalSec);
     }
   }, [settings.dataSource, settings.refreshIntervalSec]);
+
+  const showOfflinePage =
+    (previewOffline || (!isOnline && settings.dataSource !== 'fallback')) &&
+    !offlineToolsBypass;
 
   useEffect(() => {
     void refreshNetworkState();
@@ -519,7 +548,40 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-2">
-        {isInitialLoading && (
+        {!isOnline && offlineToolsBypass && !previewOffline && (
+          <div className="mb-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
+            <span>You&apos;re offline — showing local tools &amp; saved history</span>
+            <button
+              type="button"
+              onClick={() => {
+                setOfflineToolsBypass(false);
+                void refreshNetworkState();
+              }}
+              className="font-semibold underline shrink-0"
+            >
+              Retry connection
+            </button>
+          </div>
+        )}
+        {showOfflinePage ? (
+          <OfflinePage
+            isChecking={isRefreshing}
+            lastKnownIp={!ipv4.isFallback ? ipv4.ip : ipLog[0]?.ip}
+            isPreview={previewOffline}
+            onRetry={() => {
+              setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+              void refreshNetworkState();
+            }}
+            onExitPreview={() => setPreviewOffline(false)}
+            onUseOfflineTools={() => {
+              setPreviewOffline(false);
+              setOfflineToolsBypass(true);
+              setToolsSubView('subnet');
+              setActiveTab('tools');
+            }}
+          />
+        ) : null}
+        {!showOfflinePage && isInitialLoading && (
           <div className="min-h-[60vh] flex flex-col items-center justify-center text-center gap-3">
             <span className="w-14 h-14 rounded-2xl bg-[#111318] dark:bg-white flex items-center justify-center shadow-sm">
               <svg width="32" height="32" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -535,7 +597,7 @@ export default function App() {
             </p>
           </div>
         )}
-        {!isInitialLoading && activeTab === 'home' && (
+        {!showOfflinePage && !isInitialLoading && activeTab === 'home' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Primary IP Dashboard */}
             <div className="lg:col-span-7">
@@ -594,7 +656,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'lookup' && (
+        {!showOfflinePage && activeTab === 'lookup' && (
           <div className="max-w-3xl mx-auto">
             <LookupTab
               initialQuery={lookupSeed}
@@ -609,7 +671,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'ping' && (
+        {!showOfflinePage && activeTab === 'ping' && (
           <div className="max-w-3xl mx-auto">
             <PingTab
               targets={pingTargets}
@@ -629,7 +691,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'tools' && (
+        {!showOfflinePage && activeTab === 'tools' && (
           <div className="max-w-3xl mx-auto">
             <ToolsTab
               ipv4={ipv4}
@@ -653,12 +715,13 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'settings' && (
+        {!showOfflinePage && activeTab === 'settings' && (
           <div className="max-w-2xl mx-auto">
             <SettingsTab
               settings={settings}
               onUpdateSettings={setSettings}
               onResetDefaults={handleResetDefaults}
+              onPreviewOffline={() => setPreviewOffline(true)}
             />
           </div>
         )}

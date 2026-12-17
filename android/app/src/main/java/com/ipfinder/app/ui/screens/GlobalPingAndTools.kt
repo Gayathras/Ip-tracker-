@@ -1,14 +1,23 @@
 package com.ipfinder.app.ui.screens
 
+import android.content.Intent
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
@@ -25,11 +34,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ipfinder.app.R
 import com.ipfinder.app.data.*
 import com.ipfinder.app.ui.theme.*
 import kotlinx.coroutines.async
@@ -130,6 +146,8 @@ fun ToolsHubScreen(
             items(entries, key = { it.view.name }) { entry ->
                 Card(
                     shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { activeView = entry.view }
@@ -145,7 +163,8 @@ fun ToolsHubScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.background),
+                                .background(MaterialTheme.colorScheme.background)
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -182,11 +201,22 @@ fun ToolsHubScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(onClick = { activeView = ToolView.HUB }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back to Tools"
-                    )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable { activeView = ToolView.HUB }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back to Tools",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 Text(
                     text = activeView.title,
@@ -201,7 +231,7 @@ fun ToolsHubScreen(
                         targets = pingTargets,
                         globalRegions = globalRegions,
                         isPaused = isPingPaused,
-                        onTogglePause = onTogglePingPause,
+                        onTogglePause = onTogglePause,
                         onPingNow = onPingNow,
                         onAddTarget = onAddPingTarget,
                         onRemoveTarget = onRemovePingTarget,
@@ -359,7 +389,11 @@ fun GlobalPingAnalysisScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Card(shape = RoundedCornerShape(24.dp)) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -393,19 +427,19 @@ fun GlobalPingAnalysisScreen(
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                                 ) {
-                                    Text(if (isRunning) "Pause" else "Resume", fontSize = 12.sp)
+                                    Text(if (isRunning) "Pause" else "Resume", fontSize = 12.sp, maxLines = 1)
                                 }
                                 Button(
                                     onClick = { restartAnalysis() },
                                     shape = CircleShape,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                                 ) {
-                                    Text("Restart", fontSize = 12.sp)
+                                    Text("Start over", fontSize = 12.sp, maxLines = 1)
                                 }
                             }
                         }
 
-                        // World Map + Great-Circle Arcs Canvas
+                        // World Map + Great-Circle Arcs + City Labels Canvas
                         WorldPingMapCanvas(
                             userLat = ipv4.latitude,
                             userLon = ipv4.longitude,
@@ -419,7 +453,7 @@ fun GlobalPingAnalysisScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
 
                         // 5 Region Vertical Sparkline Columns
                         Row(
@@ -528,6 +562,7 @@ fun GlobalPingAnalysisScreen(
                             }
                             LinearProgressIndicator(
                                 progress = { pingIndex.toFloat() / TOTAL_GLOBAL_PINGS.toFloat() },
+                                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(5.dp)
@@ -545,7 +580,11 @@ fun GlobalPingAnalysisScreen(
 
             // SERVERS Breakdown List
             item {
-                Card(shape = RoundedCornerShape(24.dp)) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -665,11 +704,11 @@ fun GlobalPingAnalysisScreen(
                                 }
                             }
                             if (idx < regions.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                         Text(
                             "| Light-speed minimum   — Range   ● Median   ~ Jitter   Loss",
                             fontSize = 11.sp,
@@ -692,36 +731,63 @@ private fun WorldPingMapCanvas(
     val bgColor = MaterialTheme.colorScheme.background
     val landFill = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
     val landStroke = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val labelColor = MaterialTheme.colorScheme.onBackground.toArgb()
+    val haloColor = MaterialTheme.colorScheme.background.toArgb()
+    val density = LocalDensity.current
+
+    val labelPaint = remember(labelColor, density) {
+        Paint().apply {
+            isAntiAlias = true
+            color = labelColor
+            textSize = with(density) { 9.5.sp.toPx() }
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val haloPaint = remember(haloColor, density) {
+        Paint().apply {
+            isAntiAlias = true
+            color = haloColor
+            style = Paint.Style.STROKE
+            strokeWidth = with(density) { 3.dp.toPx() }
+            textSize = with(density) { 9.5.sp.toPx() }
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val userPaint = remember(density) {
+        Paint().apply {
+            isAntiAlias = true
+            color = GreenLatency.toArgb()
+            textSize = with(density) { 9.sp.toPx() }
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(168.dp)
+            .height(176.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(bgColor)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
             .padding(8.dp)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             fun project(lon: Double, lat: Double): Offset {
-                val x = (((lon + 180.0) / 360.0) * size.width).toFloat().coerceIn(10f, size.width - 10f)
-                val y = (((90.0 - lat) / 180.0) * size.height).toFloat().coerceIn(10f, size.height - 10f)
+                val x = (((lon + 180.0) / 360.0) * size.width).toFloat().coerceIn(14f, size.width - 14f)
+                val y = (((90.0 - lat) / 180.0) * size.height).toFloat().coerceIn(14f, size.height - 14f)
                 return Offset(x, y)
             }
 
             // Simplified continent polygons in (lon, lat)
             val continents = listOf(
-                // North America
                 listOf(-162.0 to 62.0, -128.0 to 68.0, -74.0 to 72.0, -58.0 to 52.0, -78.0 to 32.0, -96.0 to 20.0, -110.0 to 24.0, -125.0 to 46.0),
-                // South America
                 listOf(-80.0 to 10.0, -52.0 to 4.0, -35.0 to -8.0, -48.0 to -28.0, -68.0 to -54.0, -76.0 to -38.0, -82.0 to -6.0),
-                // Europe
                 listOf(-10.0 to 58.0, 26.0 to 70.0, 46.0 to 62.0, 38.0 to 42.0, 14.0 to 38.0, -8.0 to 38.0),
-                // Africa
                 listOf(-16.0 to 34.0, 32.0 to 32.0, 50.0 to 12.0, 38.0 to -22.0, 20.0 to -34.0, 12.0 to -12.0, -16.0 to 14.0),
-                // Asia
                 listOf(42.0 to 68.0, 128.0 to 72.0, 170.0 to 64.0, 138.0 to 36.0, 120.0 to 22.0, 96.0 to 12.0, 66.0 to 22.0, 44.0 to 36.0),
-                // Australia
                 listOf(114.0 to -22.0, 148.0 to -16.0, 152.0 to -36.0, 136.0 to -38.0, 114.0 to -34.0)
             )
 
@@ -760,11 +826,18 @@ private fun WorldPingMapCanvas(
                     )
                 )
                 drawCircle(color = arcColor, radius = 3.5.dp.toPx(), center = targetPt)
+
+                val labelY = (targetPt.y + 13.dp.toPx()).coerceAtMost(size.height - 4f)
+                drawContext.canvas.nativeCanvas.drawText(node.code, targetPt.x, labelY, haloPaint)
+                drawContext.canvas.nativeCanvas.drawText(node.code, targetPt.x, labelY, labelPaint)
             }
 
-            // User Origin Marker
+            // User Origin Marker + "Your IP" label
             drawCircle(color = GreenLatency.copy(alpha = 0.22f), radius = 9.dp.toPx(), center = userPt)
             drawCircle(color = GreenLatency, radius = 4.5.dp.toPx(), center = userPt)
+            val userLabelY = (userPt.y - 8.dp.toPx()).coerceAtLeast(10.dp.toPx())
+            drawContext.canvas.nativeCanvas.drawText("Your IP", userPt.x, userLabelY, haloPaint)
+            drawContext.canvas.nativeCanvas.drawText("Your IP", userPt.x, userLabelY, userPaint)
         }
     }
 }
@@ -794,8 +867,12 @@ fun DnsLeakTestScreen(onCopy: (String, String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Card(shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -824,6 +901,7 @@ fun DnsLeakTestScreen(onCopy: (String, String) -> Unit) {
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.background)
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -840,7 +918,7 @@ fun DnsLeakTestScreen(onCopy: (String, String) -> Unit) {
                             )
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
 
                         Row(
                             modifier = Modifier
@@ -922,7 +1000,11 @@ fun IpAddressLogScreen(
 
         if (ipLog.isEmpty()) {
             item {
-                Card(shape = RoundedCornerShape(24.dp)) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -949,6 +1031,8 @@ fun IpAddressLogScreen(
 
                 Card(
                     shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onCopy(entry.ip, "Logged IP") }
@@ -979,6 +1063,182 @@ fun IpAddressLogScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OfflinePageScreen(
+    isChecking: Boolean,
+    lastKnownIp: String?,
+    onRetry: () -> Unit,
+    onUseOfflineTools: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFFF7F8FA))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.offline_network),
+                        contentDescription = "Offline network illustration",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(RedLatency.copy(alpha = 0.12f))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WifiOff,
+                        contentDescription = null,
+                        tint = RedLatency,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "No Internet Connection",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RedLatency
+                    )
+                }
+
+                Text(
+                    text = "You're offline",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+
+                Text(
+                    text = "IP Finder can't reach any Wi-Fi or mobile network right now. Reconnect to the internet or turn off Airplane Mode to inspect your live IP and latency.",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                if (!lastKnownIp.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.background)
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Last known IPv4",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            lastKnownIp,
+                            style = MonoTextStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Button(
+                    onClick = onRetry,
+                    enabled = !isChecking,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isChecking) "Checking connection..." else "Try again", fontWeight = FontWeight.SemiBold)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                            } else {
+                                Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                            }
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Network", fontSize = 12.sp, maxLines = 1)
+                    }
+
+                    OutlinedButton(
+                        onClick = onUseOfflineTools,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                    ) {
+                        Icon(Icons.Outlined.Build, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Offline tools", fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }

@@ -11,12 +11,14 @@ interface SettingsTabProps {
   settings: AppSettings;
   onUpdateSettings: (next: AppSettings) => void;
   onResetDefaults: () => void;
+  onPreviewOffline?: () => void;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
   onUpdateSettings,
   onResetDefaults,
+  onPreviewOffline,
 }) => {
   const update = (patch: Partial<AppSettings>) => {
     onUpdateSettings({ ...settings, ...patch });
@@ -211,6 +213,27 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           ))}
         </div>
       </section>
+
+      {/* Offline Page Preview */}
+      {onPreviewOffline && (
+        <section className="rounded-3xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-slate-800 p-5 flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Offline Page
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Shown automatically when no network connection is detected.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onPreviewOffline}
+            className="min-h-[38px] px-4 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+          >
+            Preview
+          </button>
+        </section>
+      )}
 
       {/* Reset Preferences */}
       <div className="flex justify-center pt-1">

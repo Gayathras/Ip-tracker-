@@ -1,5 +1,6 @@
 package com.ipfinder.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ipfinder.app.data.*
@@ -45,6 +47,7 @@ fun LookupScreen(
     history: List<LookupHistoryItem>,
     onAddHistory: (LookupHistoryItem) -> Unit,
     onDeleteHistory: (String) -> Unit,
+    onClearHistory: () -> Unit = {},
     onCopy: (String, String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -52,6 +55,7 @@ fun LookupScreen(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf(history.firstOrNull()) }
+    val presets = listOf("8.8.8.8", "1.1.1.1", "cloudflare.com", "2606:4700:4700::1111")
 
     fun runSearch(target: String) {
         val trimmed = target.trim()
@@ -77,27 +81,93 @@ fun LookupScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Card(shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("IP & Domain Lookup", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("IP & Domain Lookup", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Inspect any IPv4, IPv6 address, or hostname via DNS + Geolocation lookup.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("8.8.8.8, 2606:4700:4700::1111, or github.com") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                "e.g. 8.8.8.8, 1.1.1.1, or github.com",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 13.sp
+                            )
+                        },
                         singleLine = true,
                         shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.background,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
+
                     Button(
                         onClick = { runSearch(query) },
                         enabled = !loading && query.isNotBlank(),
                         shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
                     ) {
                         Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (loading) "Resolving..." else "Lookup")
+                        Text(if (loading) "Resolving..." else "Lookup", fontWeight = FontWeight.Medium)
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Try:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        presets.forEach { preset ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        query = preset
+                                        runSearch(preset)
+                                    }
+                            ) {
+                                Text(
+                                    text = preset,
+                                    style = MonoTextStyle.copy(fontSize = 11.sp),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (error != null) {
                         Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                     }
@@ -107,50 +177,139 @@ fun LookupScreen(
 
         result?.let { item ->
             item {
-                Card(shape = RoundedCornerShape(24.dp)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.Top
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(item.queryType, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(item.resolvedIp, style = MonoTextStyle.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                                Text(
+                                    item.resolvedIp,
+                                    style = MonoTextStyle.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    "${NetworkRepository.countryCodeToFlag(item.countryCode)} ${listOf(item.city, item.region, item.country).filter { it.isNotBlank() }.joinToString(", ")}",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
                             }
-                            IconButton(onClick = { onCopy(item.resolvedIp, "Resolved IP") }) {
-                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy IP")
+                            Spacer(Modifier.width(10.dp))
+                            Button(
+                                onClick = { onCopy(item.resolvedIp, "Resolved IP") },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy", fontSize = 12.sp)
                             }
                         }
-                        Text("${NetworkRepository.countryCodeToFlag(item.countryCode)} ${item.city}, ${item.region}, ${item.country}")
-                        Text("ISP: ${item.isp} (${item.asn})", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Time zone: ${item.timezone} · Coords: ${item.coordinates}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("ISP / Organization", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.isp, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("ASN", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.asn, style = MonoTextStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium))
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Time zone", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.timezone, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Coordinates", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.coordinates, style = MonoTextStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium))
+                            }
+                        }
                     }
                 }
             }
         }
 
-        items(history, key = { it.id }) { entry ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        query = entry.query
-                        result = entry
+        if (history.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Schedule,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text("Recent Lookups", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(
+                                "Clear all",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable { onClearHistory() }
+                            )
+                        }
+
+                        history.forEachIndexed { idx, entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        query = entry.query
+                                        result = entry
+                                    }
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${NetworkRepository.countryCodeToFlag(entry.countryCode)} ${entry.query}",
+                                        style = MonoTextStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    )
+                                    Text(
+                                        "${entry.isp} · ${entry.country}",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteHistory(entry.id) }) {
+                                    Icon(
+                                        Icons.Outlined.Delete,
+                                        contentDescription = "Delete",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (idx < history.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                            }
+                        }
                     }
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("${NetworkRepository.countryCodeToFlag(entry.countryCode)} ${entry.query}", style = MonoTextStyle.copy(fontWeight = FontWeight.SemiBold))
-                    Text("${entry.isp} · ${entry.country}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                IconButton(onClick = { onDeleteHistory(entry.id) }) {
-                    Icon(Icons.Outlined.Delete, contentDescription = "Delete")
                 }
             }
-            HorizontalDivider()
         }
     }
 }
@@ -185,7 +344,15 @@ fun PingScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Live ping", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Live ping", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Real-time RTT chart with unlocked Avg, Min, Max, Jitter & Loss.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onPingNow, shape = CircleShape) { Text("Ping") }
                     Button(onClick = onTogglePause, shape = CircleShape) {
@@ -213,9 +380,13 @@ fun PingScreen(
                 val latestLost = samples.isNotEmpty() && samples.last() == null
                 val activeColor = latencyColor(target.currentMs)
 
-                Card(shape = RoundedCornerShape(24.dp)) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+                ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Status badges
@@ -226,8 +397,7 @@ fun PingScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.background)
-                                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -301,7 +471,7 @@ fun PingScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.background)
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Column {
@@ -318,7 +488,7 @@ fun PingScreen(
                                         .fillMaxWidth()
                                         .height(104.dp)
                                 ) {
-                                    val gridColor = Color(0xFF64748B).copy(alpha = 0.25f)
+                                    val gridColor = Color(0xFF64748B).copy(alpha = 0.22f)
                                     val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
                                     listOf(0.25f, 0.5f, 0.75f).forEach { r ->
                                         val y = size.height * r
@@ -343,45 +513,55 @@ fun PingScreen(
                                             }
                                         }
 
-                                        val validPts = pts.filter { it.second != null }
-                                        if (validPts.size >= 2) {
-                                            val fillPath = Path().apply {
-                                                moveTo(validPts.first().first, size.height)
-                                                validPts.forEach { lineTo(it.first, it.second!!) }
-                                                lineTo(validPts.last().first, size.height)
-                                                close()
-                                            }
-                                            drawPath(
-                                                path = fillPath,
-                                                brush = Brush.verticalGradient(
-                                                    listOf(activeColor.copy(alpha = 0.28f), activeColor.copy(alpha = 0.02f))
+                                        // Split area fill & stroke per contiguous valid segment (no diagonal wedge over timeouts)
+                                        val currentSegment = mutableListOf<Pair<Float, Float>>()
+                                        fun drawSegment() {
+                                            if (currentSegment.size >= 2) {
+                                                val fillPath = Path().apply {
+                                                    moveTo(currentSegment.first().first, size.height)
+                                                    currentSegment.forEach { (sx, sy) -> lineTo(sx, sy) }
+                                                    lineTo(currentSegment.last().first, size.height)
+                                                    close()
+                                                }
+                                                drawPath(
+                                                    path = fillPath,
+                                                    brush = Brush.verticalGradient(
+                                                        listOf(activeColor.copy(alpha = 0.24f), activeColor.copy(alpha = 0.02f))
+                                                    )
                                                 )
-                                            )
+                                                val linePath = Path().apply {
+                                                    moveTo(currentSegment.first().first, currentSegment.first().second)
+                                                    for (i in 1 until currentSegment.size) {
+                                                        lineTo(currentSegment[i].first, currentSegment[i].second)
+                                                    }
+                                                }
+                                                drawPath(
+                                                    path = linePath,
+                                                    color = activeColor,
+                                                    style = Stroke(
+                                                        width = 2.5.dp.toPx(),
+                                                        cap = StrokeCap.Round,
+                                                        join = StrokeJoin.Round
+                                                    )
+                                                )
+                                            } else if (currentSegment.size == 1) {
+                                                drawCircle(
+                                                    color = activeColor,
+                                                    radius = 3.dp.toPx(),
+                                                    center = Offset(currentSegment.first().first, currentSegment.first().second)
+                                                )
+                                            }
+                                            currentSegment.clear()
                                         }
 
-                                        val segPath = Path()
-                                        var started = false
                                         pts.forEach { (x, y, _) ->
                                             if (y != null) {
-                                                if (!started) {
-                                                    segPath.moveTo(x, y)
-                                                    started = true
-                                                } else {
-                                                    segPath.lineTo(x, y)
-                                                }
+                                                currentSegment.add(x to y)
                                             } else {
-                                                started = false
+                                                drawSegment()
                                             }
                                         }
-                                        drawPath(
-                                            path = segPath,
-                                            color = activeColor,
-                                            style = Stroke(
-                                                width = 2.5.dp.toPx(),
-                                                cap = StrokeCap.Round,
-                                                join = StrokeJoin.Round
-                                            )
-                                        )
+                                        drawSegment()
                                     }
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -390,7 +570,7 @@ fun PingScreen(
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
 
                         // 5 Unlocked Pro Stat Columns: Avg, Min, Max, Jitter, Loss
                         Row(
@@ -422,6 +602,8 @@ fun PingScreen(
                 val isLost = itemTarget.samplesMs.isNotEmpty() && itemTarget.samplesMs.last() == null
                 Card(
                     shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { selectedId = itemTarget.id }
@@ -456,7 +638,7 @@ fun PingScreen(
                         Text(
                             text = if (isLost) "Lost" else itemTarget.currentMs?.let { String.format("%.1f ms", it) } ?: "— ms",
                             style = MonoTextStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                            color = if (isLost) RedLatency else MaterialTheme.colorScheme.onBackground
+                            color = if (isLost) RedLatency else latencyColor(itemTarget.currentMs)
                         )
                     }
                 }
@@ -515,6 +697,7 @@ fun PingScreen(
     if (showEditTargets) {
         AlertDialog(
             onDismissRequest = { showEditTargets = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Edit Ping Targets") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -581,8 +764,12 @@ fun SubnetCalculatorCard(onCopy: (String, String) -> Unit) {
     var cidrInput by remember { mutableStateOf("192.168.1.0/24") }
     val subnet = remember(cidrInput) { NetworkRepository.calculateSubnet(cidrInput) }
 
-    Card(shape = RoundedCornerShape(24.dp)) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("IPv4 CIDR Subnet Calculator", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = cidrInput,
@@ -613,8 +800,12 @@ fun DnsLookupCard(onCopy: (String, String) -> Unit) {
     var dnsResults by remember { mutableStateOf<List<DnsRecordResult>>(emptyList()) }
     var dnsLoading by remember { mutableStateOf(false) }
 
-    Card(shape = RoundedCornerShape(24.dp)) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("DNS-over-HTTPS Lookup", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = dnsDomain,
@@ -684,7 +875,8 @@ private fun ToolRow(label: String, value: String, onCopy: (String, String) -> Un
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
-    onUpdate: (AppSettings) -> Unit
+    onUpdate: (AppSettings) -> Unit,
+    onPreviewOffline: () -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -692,8 +884,12 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Card(shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Appearance & Widget", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Dark Mode")
@@ -712,8 +908,12 @@ fun SettingsScreen(
         }
 
         item {
-            Card(shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -757,8 +957,12 @@ fun SettingsScreen(
         }
 
         item {
-            Card(shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("IP Data Source", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     listOf("auto" to "Auto (ipwho.is + ipapi.co)", "ipwho" to "ipwho.is", "ipapi" to "ipapi.co", "fallback" to "Offline Demo Snapshot").forEach { (id, label) ->
                         Row(
@@ -772,6 +976,34 @@ fun SettingsScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(label, fontSize = 14.sp)
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Offline Page", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Shown automatically when no internet is detected.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = onPreviewOffline, shape = CircleShape) {
+                        Text("Preview")
                     }
                 }
             }

@@ -5,12 +5,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +38,7 @@ import com.ipfinder.app.data.*
 import com.ipfinder.app.ui.screens.*
 import com.ipfinder.app.ui.theme.GreenLatency
 import com.ipfinder.app.ui.theme.IPFinderTheme
+import com.ipfinder.app.ui.theme.RedLatency
 import com.ipfinder.app.widget.WidgetAutoRefreshScheduler
 import com.ipfinder.app.widget.WidgetStateStore
 import kotlinx.coroutines.async
@@ -76,6 +81,19 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
         }
     }
+}
+
+private fun checkSystemInternet(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    return hasInternet && isValidated && hasTransport
 }
 
 private object SettingsStore {
@@ -221,6 +239,11 @@ fun IPFinderApp() {
     var isPingPaused by remember { mutableStateOf(false) }
     var countdownSec by remember { mutableIntStateOf(settings.refreshIntervalSec) }
 
+    var isSystemOnline by remember { mutableStateOf(checkSystemInternet(context)) }
+    var isReachabilityFailed by remember { mutableStateOf(false) }
+    var offlineToolsBypass by remember { mutableStateOf(false) }
+    var previewOffline by remember { mutableStateOf(false) }
+
     // Keep system status bar clock/icons legible in both Light and Dark mode
     SideEffect {
         val window = (view.context as? Activity)?.window
@@ -283,6 +306,15 @@ fun IPFinderApp() {
     }
 
     suspend fun refreshAll() = coroutineScope {
+        val hasSysNet = checkSystemInternet(context)
+        isSystemOnline = hasSysNet
+        if (!hasSysNet && settings.dataSource != "fallback") {
+            isReachabilityFailed = true
+            isRefreshing = false
+            isInitialLoading = false
+            return@coroutineScope
+        }
+
         isRefreshing = true
         val startedAt = System.currentTimeMillis()
         val v4Deferred = async { NetworkRepository.fetchPublicIpv4(settings.dataSource) }
@@ -290,8 +322,11 @@ fun IPFinderApp() {
 
         val fetchedV4 = v4Deferred.await()
         val trace = traceDeferred.await()
-        ipv4 = fetchedV4
 
+        val reachedInternet = !fetchedV4.isFallback || trace != null || settings.dataSource == "fallback"
+        isReachabilityFailed = !reachedInternet
+
+        ipv4 = fetchedV4
         val fetchedV6 = NetworkRepository.fetchPublicIpv6(fetchedV4)
         ipv6 = fetchedV6
 
@@ -344,7 +379,54 @@ fun IPFinderApp() {
         }
     }
 
+    // Real-time Android network connectivity listener (Wi-Fi / Cellular / Airplane mode / No internet)
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val online = checkSystemInternet(context)
+                isSystemOnline = online
+                if (online) {
+                    isReachabilityFailed = false
+                    offlineToolsBypass = false
+                    scope.launch { refreshAll() }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                val online = checkSystemInternet(context)
+                isSystemOnline = online
+                if (!online) {
+                    offlineToolsBypass = false
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val online = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val wasOffline = !isSystemOnline
+                isSystemOnline = online
+                if (online && wasOffline) {
+                    isReachabilityFailed = false
+                    offlineToolsBypass = false
+                    scope.launch { refreshAll() }
+                }
+            }
+        }
+        try {
+            cm?.registerDefaultNetworkCallback(callback)
+        } catch (_: Exception) {
+        }
+        onDispose {
+            try {
+                cm?.unregisterNetworkCallback(callback)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun runPingCycle() = coroutineScope {
+        if (!isSystemOnline || isReachabilityFailed) return@coroutineScope
         val updated = pingTargets.map { target ->
             async {
                 val ms = NetworkRepository.measureHttpPing(target.url)
@@ -386,12 +468,15 @@ fun IPFinderApp() {
         }
     }
 
-    LaunchedEffect(isPingPaused) {
-        while (!isPingPaused) {
+    LaunchedEffect(isPingPaused, isSystemOnline) {
+        while (!isPingPaused && isSystemOnline) {
             runPingCycle()
             delay(3500L)
         }
     }
+
+    val isCurrentlyOffline = (!isSystemOnline || isReachabilityFailed) && settings.dataSource != "fallback"
+    val showOfflinePage = (previewOffline || isCurrentlyOffline) && !offlineToolsBypass
 
     IPFinderTheme(darkTheme = settings.darkTheme) {
         if (isInitialLoading) {
@@ -427,6 +512,7 @@ fun IPFinderApp() {
             }
         } else {
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
                     TopAppBar(
@@ -439,141 +525,242 @@ fun IPFinderApp() {
                                 Text("IP Finder", fontWeight = FontWeight.SemiBold)
                             }
                         },
+                        actions = {
+                            IconButton(
+                                onClick = {
+                                    val snap = LookupHistoryItem(
+                                        id = System.currentTimeMillis().toString(),
+                                        query = ipv4.ip,
+                                        resolvedIp = ipv4.ip,
+                                        queryType = "IPv4",
+                                        country = ipv4.country,
+                                        countryCode = ipv4.countryCode,
+                                        region = ipv4.region,
+                                        city = ipv4.city,
+                                        isp = ipv4.isp,
+                                        asn = ipv4.asn,
+                                        timezone = ipv4.timezone,
+                                        coordinates = "${String.format("%.2f", ipv4.latitude)}, ${String.format("%.2f", ipv4.longitude)}",
+                                        lookedUpAtMillis = System.currentTimeMillis()
+                                    )
+                                    lookupHistory = listOf(snap) + lookupHistory.filterNot { it.query == snap.query }
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Saved current IP snapshot to Lookup history")
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.BookmarkBorder,
+                                    contentDescription = "Save current IP snapshot"
+                                )
+                            }
+                        },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background
+                            containerColor = MaterialTheme.colorScheme.background,
+                            scrolledContainerColor = MaterialTheme.colorScheme.background
                         )
                     )
                 },
                 bottomBar = {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        val items = listOf(
-                            NavTab.HOME to Icons.Outlined.Home,
-                            NavTab.LOOKUP to Icons.Outlined.Search,
-                            NavTab.PING to Icons.Outlined.ShowChart,
-                            NavTab.TOOLS to Icons.Outlined.Build,
-                            NavTab.SETTINGS to Icons.Outlined.Settings
-                        )
-                        items.forEach { (tab, icon) ->
-                            NavigationBarItem(
-                                selected = activeTab == tab,
-                                onClick = { activeTab = tab },
-                                icon = { Icon(icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            val items = listOf(
+                                NavTab.HOME to Icons.Outlined.Home,
+                                NavTab.LOOKUP to Icons.Outlined.Search,
+                                NavTab.PING to Icons.Outlined.ShowChart,
+                                NavTab.TOOLS to Icons.Outlined.Build,
+                                NavTab.SETTINGS to Icons.Outlined.Settings
                             )
+                            items.forEach { (tab, icon) ->
+                                NavigationBarItem(
+                                    selected = activeTab == tab,
+                                    onClick = {
+                                        previewOffline = false
+                                        activeTab = tab
+                                    },
+                                    icon = { Icon(icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label, fontSize = 11.sp) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onBackground,
+                                        selectedTextColor = MaterialTheme.colorScheme.onBackground,
+                                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             ) { padding ->
                 Box(modifier = Modifier.padding(padding)) {
-                    when (activeTab) {
-                        NavTab.HOME -> HomeScreen(
-                            ipv4 = ipv4,
-                            ipv6 = ipv6,
-                            pingTargets = pingTargets,
-                            globalRegions = globalRegions,
-                            localNet = localNet,
-                            connectionDetails = connectionDetails,
-                            visibleCards = settings.visibleCards,
-                            isRefreshing = isRefreshing,
-                            refreshIntervalSec = settings.refreshIntervalSec,
-                            countdownSec = countdownSec,
-                            darkGlassWidget = settings.darkGlassWidget,
-                            showWidgetLatency = settings.showWidgetLatency,
-                            onRefresh = { scope.launch { refreshAll() } },
-                            onUpdateRefreshInterval = { sec ->
-                                updateSettings(settings.copy(refreshIntervalSec = sec))
+                    if (showOfflinePage) {
+                        OfflinePageScreen(
+                            isChecking = isRefreshing,
+                            lastKnownIp = if (!ipv4.isFallback) ipv4.ip else ipLog.firstOrNull()?.ip,
+                            onRetry = {
+                                previewOffline = false
+                                isSystemOnline = checkSystemInternet(context)
+                                scope.launch { refreshAll() }
                             },
-                            onCopy = ::copyToClipboard,
-                            onShareSummary = ::shareSummary,
-                            onOpenPingTab = { activeTab = NavTab.PING },
-                            onUpdateVisibleCards = { updateSettings(settings.copy(visibleCards = it)) }
-                        )
-
-                        NavTab.LOOKUP -> LookupScreen(
-                            history = lookupHistory,
-                            onAddHistory = { item ->
-                                lookupHistory = listOf(item) + lookupHistory.filterNot { it.query == item.query }
-                            },
-                            onDeleteHistory = { id ->
-                                lookupHistory = lookupHistory.filterNot { it.id == id }
-                            },
-                            onCopy = ::copyToClipboard
-                        )
-
-                        NavTab.PING -> PingScreen(
-                            targets = pingTargets,
-                            globalRegions = globalRegions,
-                            isPaused = isPingPaused,
-                            onTogglePause = { isPingPaused = !isPingPaused },
-                            onPingNow = { scope.launch { runPingCycle() } },
-                            onAddTarget = { host ->
-                                val clean = host.removePrefix("https://").removePrefix("http://").substringBefore("/")
-                                pingTargets = pingTargets + PingTarget(
-                                    id = System.currentTimeMillis().toString(),
-                                    name = clean,
-                                    host = clean,
-                                    url = "https://$clean/",
-                                    isCustom = true
-                                )
-                            },
-                            onRemoveTarget = { id ->
-                                pingTargets = pingTargets.filterNot { it.id == id }
-                            },
-                            onOpenGlobalAnalysis = {
-                                initialToolView = ToolView.GLOBAL_PING
+                            onUseOfflineTools = {
+                                previewOffline = false
+                                offlineToolsBypass = true
+                                initialToolView = ToolView.SUBNET
                                 activeTab = NavTab.TOOLS
-                            },
-                            onShareStats = { text ->
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, text)
-                                }
-                                context.startActivity(Intent.createChooser(intent, "Share Ping Statistics"))
                             }
                         )
-
-                        NavTab.TOOLS -> ToolsHubScreen(
-                            ipv4 = ipv4,
-                            localNet = localNet,
-                            pingTargets = pingTargets,
-                            globalRegions = globalRegions,
-                            ipLog = ipLog,
-                            isPingPaused = isPingPaused,
-                            initialToolView = initialToolView,
-                            onToolViewHandled = { initialToolView = ToolView.HUB },
-                            onTogglePingPause = { isPingPaused = !isPingPaused },
-                            onPingNow = { scope.launch { runPingCycle() } },
-                            onAddPingTarget = { host ->
-                                val clean = host.removePrefix("https://").removePrefix("http://").substringBefore("/")
-                                pingTargets = pingTargets + PingTarget(
-                                    id = System.currentTimeMillis().toString(),
-                                    name = clean,
-                                    host = clean,
-                                    url = "https://$clean/",
-                                    isCustom = true
-                                )
-                            },
-                            onRemovePingTarget = { id ->
-                                pingTargets = pingTargets.filterNot { it.id == id }
-                            },
-                            onClearIpLog = {
-                                ipLog = emptyList()
-                                IpLogStore.save(context, emptyList())
-                            },
-                            onCopy = ::copyToClipboard,
-                            onShareText = { text ->
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, text)
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (isCurrentlyOffline && offlineToolsBypass) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(RedLatency.copy(alpha = 0.1f))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Offline mode · Local tools",
+                                        fontSize = 12.sp,
+                                        color = RedLatency,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        "Retry",
+                                        fontSize = 12.sp,
+                                        color = RedLatency,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable {
+                                            offlineToolsBypass = false
+                                            scope.launch { refreshAll() }
+                                        }
+                                    )
                                 }
-                                context.startActivity(Intent.createChooser(intent, "Share Ping Statistics"))
                             }
-                        )
 
-                        NavTab.SETTINGS -> SettingsScreen(
-                            settings = settings,
-                            onUpdate = ::updateSettings
-                        )
+                            Box(modifier = Modifier.weight(1f)) {
+                                when (activeTab) {
+                                    NavTab.HOME -> HomeScreen(
+                                        ipv4 = ipv4,
+                                        ipv6 = ipv6,
+                                        pingTargets = pingTargets,
+                                        globalRegions = globalRegions,
+                                        localNet = localNet,
+                                        connectionDetails = connectionDetails,
+                                        visibleCards = settings.visibleCards,
+                                        isRefreshing = isRefreshing,
+                                        refreshIntervalSec = settings.refreshIntervalSec,
+                                        countdownSec = countdownSec,
+                                        darkGlassWidget = settings.darkGlassWidget,
+                                        showWidgetLatency = settings.showWidgetLatency,
+                                        onRefresh = { scope.launch { refreshAll() } },
+                                        onUpdateRefreshInterval = { sec ->
+                                            updateSettings(settings.copy(refreshIntervalSec = sec))
+                                        },
+                                        onCopy = ::copyToClipboard,
+                                        onShareSummary = ::shareSummary,
+                                        onOpenPingTab = { activeTab = NavTab.PING },
+                                        onUpdateVisibleCards = { updateSettings(settings.copy(visibleCards = it)) }
+                                    )
+
+                                    NavTab.LOOKUP -> LookupScreen(
+                                        history = lookupHistory,
+                                        onAddHistory = { item ->
+                                            lookupHistory = listOf(item) + lookupHistory.filterNot { it.query == item.query }
+                                        },
+                                        onDeleteHistory = { id ->
+                                            lookupHistory = lookupHistory.filterNot { it.id == id }
+                                        },
+                                        onClearHistory = { lookupHistory = emptyList() },
+                                        onCopy = ::copyToClipboard
+                                    )
+
+                                    NavTab.PING -> PingScreen(
+                                        targets = pingTargets,
+                                        globalRegions = globalRegions,
+                                        isPaused = isPingPaused,
+                                        onTogglePause = { isPingPaused = !isPingPaused },
+                                        onPingNow = { scope.launch { runPingCycle() } },
+                                        onAddTarget = { host ->
+                                            val clean = host.removePrefix("https://").removePrefix("http://").substringBefore("/")
+                                            pingTargets = pingTargets + PingTarget(
+                                                id = System.currentTimeMillis().toString(),
+                                                name = clean,
+                                                host = clean,
+                                                url = "https://$clean/",
+                                                isCustom = true
+                                            )
+                                        },
+                                        onRemoveTarget = { id ->
+                                            pingTargets = pingTargets.filterNot { it.id == id }
+                                        },
+                                        onOpenGlobalAnalysis = {
+                                            initialToolView = ToolView.GLOBAL_PING
+                                            activeTab = NavTab.TOOLS
+                                        },
+                                        onShareStats = { text ->
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, text)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, "Share Ping Statistics"))
+                                        }
+                                    )
+
+                                    NavTab.TOOLS -> ToolsHubScreen(
+                                        ipv4 = ipv4,
+                                        localNet = localNet,
+                                        pingTargets = pingTargets,
+                                        globalRegions = globalRegions,
+                                        ipLog = ipLog,
+                                        isPingPaused = isPingPaused,
+                                        initialToolView = initialToolView,
+                                        onToolViewHandled = { initialToolView = ToolView.HUB },
+                                        onTogglePingPause = { isPingPaused = !isPingPaused },
+                                        onPingNow = { scope.launch { runPingCycle() } },
+                                        onAddPingTarget = { host ->
+                                            val clean = host.removePrefix("https://").removePrefix("http://").substringBefore("/")
+                                            pingTargets = pingTargets + PingTarget(
+                                                id = System.currentTimeMillis().toString(),
+                                                name = clean,
+                                                host = clean,
+                                                url = "https://$clean/",
+                                                isCustom = true
+                                            )
+                                        },
+                                        onRemovePingTarget = { id ->
+                                            pingTargets = pingTargets.filterNot { it.id == id }
+                                        },
+                                        onClearIpLog = {
+                                            ipLog = emptyList()
+                                            IpLogStore.save(context, emptyList())
+                                        },
+                                        onCopy = ::copyToClipboard,
+                                        onShareText = { text ->
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, text)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, "Share Ping Statistics"))
+                                        }
+                                    )
+
+                                    NavTab.SETTINGS -> SettingsScreen(
+                                        settings = settings,
+                                        onUpdate = ::updateSettings,
+                                        onPreviewOffline = { previewOffline = true }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
