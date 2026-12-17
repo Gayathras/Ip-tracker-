@@ -231,7 +231,7 @@ fun ToolsHubScreen(
                         targets = pingTargets,
                         globalRegions = globalRegions,
                         isPaused = isPingPaused,
-                        onTogglePause = onTogglePause,
+                        onTogglePause = onTogglePingPause,
                         onPingNow = onPingNow,
                         onAddTarget = onAddPingTarget,
                         onRemoveTarget = onRemovePingTarget,
