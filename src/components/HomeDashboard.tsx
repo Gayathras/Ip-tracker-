@@ -16,6 +16,7 @@ import {
   Router,
   Share2,
   Signal,
+  Timer,
   X,
 } from 'lucide-react';
 import {
@@ -40,8 +41,11 @@ interface HomeDashboardProps {
   connectionDetails: ConnectionDetails;
   cards: DashboardCardConfig[];
   isRefreshing: boolean;
+  refreshIntervalSec: number;
+  countdownSec: number;
   isPingPaused: boolean;
   onRefresh: () => void;
+  onUpdateRefreshInterval: (sec: number) => void;
   onCopy: (text: string, label?: string) => void;
   onShareSummary: () => void;
   onInspectInLookup: (ip: string) => void;
@@ -61,8 +65,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   connectionDetails,
   cards,
   isRefreshing,
+  refreshIntervalSec,
+  countdownSec,
   isPingPaused,
   onRefresh,
+  onUpdateRefreshInterval,
   onCopy,
   onShareSummary,
   onInspectInLookup,
@@ -74,6 +81,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 }) => {
   const [openMenu, setOpenMenu] = useState<CardId | null>(null);
   const [showCustomizeModal, setShowCustomizeModal] = useState(false);
+  const [showTimerModal, setShowTimerModal] = useState(false);
+  const [draftTimerSec, setDraftTimerSec] = useState<number>(refreshIntervalSec);
 
   const toggleMenu = (id: CardId) => {
     setOpenMenu((prev) => (prev === id ? null : id));
@@ -148,15 +157,36 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={isRefreshing}
-                aria-label="Refresh public IP"
-                className="min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              >
-                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftTimerSec(refreshIntervalSec);
+                    setShowTimerModal(true);
+                  }}
+                  title="Adjust auto-refresh timer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white dark:bg-[#181C26] border border-slate-200/90 dark:border-slate-700 text-xs font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Timer
+                    className={`w-3.5 h-3.5 ${
+                      refreshIntervalSec > 0
+                        ? 'text-emerald-500'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  />
+                  <span>{refreshIntervalSec > 0 ? `${countdownSec}s` : 'Manual'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={isRefreshing}
+                  aria-label="Refresh public IP"
+                  className="min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
             </div>
 
             {/* Hero IPv4 Monospace Address */}
@@ -710,6 +740,114 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               >
                 <Check className="w-4 h-4" />
                 <span>Done</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Auto-Refresh Timer Modal */}
+      {showTimerModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm sm:p-4"
+          onClick={() => setShowTimerModal(false)}
+        >
+          <div
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#161922] border border-slate-200 dark:border-slate-800 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-4 sm:hidden" />
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Auto-Refresh Timer
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {draftTimerSec === 0
+                    ? 'Manual refresh only'
+                    : `Automatically refresh IP & widgets every ${draftTimerSec}s`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTimerModal(false)}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-5 gap-1.5">
+                {[
+                  { sec: 0, label: 'Off' },
+                  { sec: 15, label: '15s' },
+                  { sec: 30, label: '30s' },
+                  { sec: 60, label: '60s' },
+                  { sec: 180, label: '3m' },
+                ].map((opt) => (
+                  <button
+                    key={opt.sec}
+                    type="button"
+                    onClick={() => setDraftTimerSec(opt.sec)}
+                    className={`min-h-[38px] rounded-xl border text-xs font-semibold transition-colors ${
+                      draftTimerSec === opt.sec
+                        ? 'bg-[#111111] dark:bg-white text-white dark:text-[#111111] border-transparent'
+                        : 'bg-[#F7F8FA] dark:bg-[#0E1015] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <span>Custom interval</span>
+                  <span className="font-mono tabular-nums font-semibold">
+                    {draftTimerSec === 0 ? 'Off' : `${draftTimerSec}s`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={300}
+                  step={5}
+                  value={draftTimerSec}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setDraftTimerSec(val > 0 && val < 5 ? 5 : val);
+                  }}
+                  aria-label="Custom auto-refresh interval in seconds"
+                  className="w-full accent-[#111111] dark:accent-white cursor-pointer"
+                />
+                <div className="flex justify-between text-[11px] text-slate-400 dark:text-slate-500 font-mono">
+                  <span>Off</span>
+                  <span>1m</span>
+                  <span>2m</span>
+                  <span>3m</span>
+                  <span>5m</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowTimerModal(false)}
+                className="min-h-[42px] px-4 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateRefreshInterval(draftTimerSec);
+                  setShowTimerModal(false);
+                }}
+                className="min-h-[42px] px-6 rounded-full bg-[#111111] dark:bg-white text-white dark:text-[#111111] text-sm font-medium inline-flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                <span>Apply</span>
               </button>
             </div>
           </div>

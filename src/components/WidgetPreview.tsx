@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Code2, Copy, RefreshCw, Signal, Sparkles, X } from 'lucide-react';
+import { Check, Code2, Copy, Globe, RefreshCw, Signal, Sparkles, X } from 'lucide-react';
 import {
   ConnectionDetails,
   IpMetadata,
@@ -22,34 +22,50 @@ interface WidgetPreviewProps {
   onToggleWidgetTheme: () => void;
 }
 
-const GLANCE_WIDGET_SNIPPET = `// Android Jetpack Glance Widget (2x1 Compact)
+const GLANCE_WIDGET_SNIPPET = `// Android Jetpack Glance Widgets: 1. Dark Glassmorphism & 2. Material You Light (2x1)
 @Composable
-fun Compact2x1WidgetContent(snap: WidgetSnapshot) {
-    val bgColor = if (snap.darkGlass) Color(0xCC1C1E2E) else Color.White
-    val primaryInk = if (snap.darkGlass) Color.White else Color(0xFF111318)
-    val mutedInk = if (snap.darkGlass) Color(0xB3FFFFFF) else Color(0xFF64748B)
+private fun Compact2x1ThemedWidget(snap: WidgetSnapshot, isDarkGlass: Boolean) {
+    val bgColor = if (isDarkGlass) Color(0xD91A2230) else Color(0xFFF8FAFC)
+    val primaryInk = if (isDarkGlass) Color.White else Color(0xFF0F172A)
+    val mutedInk = if (isDarkGlass) Color(0xB8CBD5E1) else Color(0xFF475569)
+    val pillBg = if (isDarkGlass) Color(0xFF173D36) else Color(0xFFE6F7EE)
+    val pillInk = if (isDarkGlass) Color(0xFF34D399) else Color(0xFF15803D)
+
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
             .background(ColorProvider(bgColor))
-            .cornerRadius(24.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .cornerRadius(22.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .clickable(actionStartActivity<MainActivity>())
     ) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
-            Row(modifier = GlanceModifier.fillMaxWidth()) {
-                Text("🌐 \${snap.country}", style = TextStyle(color = ColorProvider(mutedInk), fontSize = 11.sp))
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (isDarkGlass) "IPv4 • \${snap.connectionType}" else "🌐 IPv4 • \${snap.connectionType}")
                 Spacer(GlanceModifier.defaultWeight())
-                Text("↻", modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgetAction>()))
+                Box(
+                    modifier = GlanceModifier
+                        .size(34.dp)
+                        .cornerRadius(17.dp)
+                        .clickable(actionRunCallback<RefreshWidgetAction>()),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (snap.isRefreshing) "…" else "↻")
+                }
             }
-            Spacer(GlanceModifier.height(4.dp))
+            Spacer(GlanceModifier.defaultWeight())
             Text(
                 text = snap.ip,
-                style = TextStyle(color = ColorProvider(primaryInk), fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace),
+                style = TextStyle(color = ColorProvider(primaryInk), fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace),
                 modifier = GlanceModifier.clickable(actionRunCallback<CopyWidgetIpAction>())
             )
-            Spacer(GlanceModifier.height(4.dp))
-            Text("\${snap.connectionType} · \${snap.latencyMs} ms", style = TextStyle(color = ColorProvider(mutedInk), fontSize = 11.sp))
+            Spacer(GlanceModifier.defaultWeight())
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("\${snap.country} • \${snap.isp}", modifier = GlanceModifier.defaultWeight(), maxLines = 1)
+                Box(modifier = GlanceModifier.background(ColorProvider(pillBg)).cornerRadius(99.dp)) {
+                    Text("\${snap.latencyMs} ms", style = TextStyle(color = ColorProvider(pillInk)))
+                }
+            }
         }
     }
 }`;
@@ -67,19 +83,20 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
   onOpenAppHome,
   onToggleWidgetTheme,
 }) => {
-  const [copiedWidgetIp, setCopiedWidgetIp] = useState(false);
+  const [copiedStyle, setCopiedStyle] = useState<'dark' | 'light' | null>(null);
   const [showCodeModal, setShowCodeModal] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const latencyDisplay = Math.round(livePingMs ?? connectionDetails.latencyMs ?? 36);
   const flag = countryCodeToFlag(ipv4.countryCode);
   const isDarkGlass = widgetTheme === 'dark-glass';
+  const shortIsp = ipv4.isp.split(',')[0].trim();
 
-  const handleWidgetIpCopy = (e: React.MouseEvent) => {
+  const handleWidgetIpCopy = (e: React.MouseEvent, styleKey: 'dark' | 'light') => {
     e.stopPropagation();
     onCopyIp(ipv4.ip, 'Widget IP');
-    setCopiedWidgetIp(true);
-    window.setTimeout(() => setCopiedWidgetIp(false), 1600);
+    setCopiedStyle(styleKey);
+    window.setTimeout(() => setCopiedStyle(null), 1600);
   };
 
   const handleWidgetRefresh = (e: React.MouseEvent) => {
@@ -97,15 +114,114 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
     }
   };
 
+  const render2x1Card = (mode: 'dark' | 'light') => {
+    const dark = mode === 'dark';
+    return (
+      <div className="space-y-2">
+        <div className="text-[10px] font-bold tracking-wider uppercase text-slate-600 dark:text-slate-300 text-center">
+          {dark ? '1. DARK GLASSMORPHISM' : '2. MATERIAL YOU LIGHT'}
+        </div>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onOpenAppHome}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onOpenAppHome();
+          }}
+          aria-label={`${dark ? 'Dark Glassmorphism' : 'Material You Light'} 2x1 Widget Preview`}
+          className={`w-full rounded-[22px] px-4 py-3.5 flex flex-col justify-between gap-2 cursor-pointer transition-transform duration-150 active:scale-[0.985] ${
+            dark
+              ? 'bg-gradient-to-br from-[#283447] via-[#1E2738] to-[#171E2B] border border-white/15 text-white shadow-lg shadow-slate-950/30'
+              : 'bg-gradient-to-br from-white to-[#F8FAFC] border border-slate-200/90 text-[#0F172A] shadow-md shadow-slate-900/5'
+          }`}
+        >
+          {/* Top Row: Indicator + IPv4 • Connection + Working Refresh Button */}
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 text-[11px] font-medium truncate ${
+                dark ? 'text-slate-200' : 'text-slate-600'
+              }`}
+            >
+              {dark ? (
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 shadow-[0_0_8px_rgba(52,211,153,0.7)]" />
+              ) : (
+                <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              )}
+              <span className="truncate">IPv4 • {localNet.connectionType}</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={handleWidgetRefresh}
+              aria-label={`Refresh ${dark ? 'Dark Glass' : 'Material Light'} widget IP`}
+              title="Refresh public IP"
+              className={`w-7 h-7 -mr-1 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                dark
+                  ? 'bg-white/10 hover:bg-white/20 text-slate-200'
+                  : 'bg-slate-900/5 hover:bg-slate-900/10 text-slate-600'
+              }`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          {/* Center IPv4 Address */}
+          <button
+            type="button"
+            onClick={(e) => handleWidgetIpCopy(e, mode)}
+            className="text-left group focus:outline-none"
+            title="Tap to copy IP address"
+          >
+            <div className="font-mono tabular-nums text-[19px] sm:text-[20px] font-bold tracking-tight leading-snug break-all group-hover:opacity-80 transition-opacity">
+              {copiedStyle === mode ? 'Copied!' : ipv4.ip}
+            </div>
+          </button>
+
+          {/* Bottom Row: Flag + Country • ISP + Tinted Latency Pill */}
+          <div className="flex items-center justify-between gap-2">
+            <div
+              className={`flex items-center gap-1.5 text-[11px] font-medium truncate min-w-0 ${
+                dark ? 'text-slate-300' : 'text-slate-600'
+              }`}
+            >
+              <span className="shrink-0">{flag}</span>
+              <span className="truncate">
+                {ipv4.country} {dark ? '|' : '•'} {shortIsp}
+              </span>
+            </div>
+
+            {showLatency && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono tabular-nums text-[10px] font-semibold shrink-0 ${
+                  dark
+                    ? 'bg-[#173D36] border border-emerald-400/25 text-[#34D399]'
+                    : 'bg-[#E6F7EE] border border-emerald-600/15 text-[#15803D]'
+                }`}
+              >
+                {!dark && <Signal className="w-2.5 h-2.5" />}
+                <span>{isRefreshing ? '...' : `${latencyDisplay} ms`}</span>
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="text-center">
+          <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[10px] font-medium text-slate-600 dark:text-slate-300">
+            {dark ? 'Frosted Dark Glass • High Contrast' : 'Adaptive Light Theme • Clean & Crisp'}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <section className="rounded-3xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-slate-800 p-5">
       <div className="flex items-center justify-between gap-3 mb-4">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Home Screen Widget
+            Home Screen Widgets
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Interactive 2×1 Compact &amp; 4×1 Pill previews · Tap IP to copy
+            Both 2×1 Compact styles + 4×1 Pill Bar · Tap ↻ to refresh
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -114,12 +230,12 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
             onClick={onToggleWidgetTheme}
             className="px-2.5 py-1.5 rounded-full text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
           >
-            {isDarkGlass ? 'Dark Glass' : 'Light Card'}
+            Pill: {isDarkGlass ? 'Dark' : 'Light'}
           </button>
           <button
             type="button"
             onClick={() => setShowCodeModal(true)}
-            title="View widget code"
+            title="View Glance widget code"
             className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
           >
             <Code2 className="w-4 h-4" />
@@ -128,92 +244,18 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
       </div>
 
       {/* Wallpaper Backdrop Simulation Container */}
-      <div className={`relative overflow-hidden rounded-2xl p-4 ${
-        isDarkGlass
-          ? 'bg-gradient-to-br from-[#23293D] via-[#1B2335] to-[#131722]'
-          : 'bg-gradient-to-br from-[#D7E0F5] via-[#CDD8EE] to-[#DEE6F8] dark:from-[#161B26] dark:via-[#121722] dark:to-[#182030]'
-      }`}>
+      <div className="relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-[#DCE4F4] via-[#CFD9EE] to-[#E5ECF9] dark:from-[#161C29] dark:via-[#121722] dark:to-[#182030]">
         <div className="relative z-10 space-y-4">
-          {/* 2x1 Compact Card matching Android Picker Screenshot */}
-          <div className="flex flex-col items-center">
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={onOpenAppHome}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') onOpenAppHome();
-              }}
-              aria-label="2x1 Compact Widget Preview — tap background to open Home"
-              className={`w-full max-w-[216px] rounded-[24px] px-4 py-3.5 flex flex-col justify-between gap-1.5 cursor-pointer transition-transform duration-150 active:scale-[0.98] backdrop-blur-xl ${
-                isDarkGlass
-                  ? 'bg-[#CC1C1E2E] border border-[#33FFFFFF] text-white shadow-lg shadow-black/25'
-                  : 'bg-white border border-white/80 text-slate-900 shadow-sm'
-              }`}
-            >
-              {/* Top Row: Globe + Country + Refresh */}
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`inline-flex items-center gap-1.5 text-[11px] font-medium truncate ${
-                    isDarkGlass ? 'text-white/75' : 'text-slate-500'
-                  }`}
-                >
-                  <span aria-hidden="true">🌐</span>
-                  <span className="truncate">{ipv4.country}</span>
-                </span>
-
-                <button
-                  type="button"
-                  onClick={handleWidgetRefresh}
-                  aria-label="Refresh widget IP"
-                  className={`w-6 h-6 -mr-1 rounded-full flex items-center justify-center transition-colors ${
-                    isDarkGlass
-                      ? 'hover:bg-white/15 text-white/80'
-                      : 'hover:bg-slate-100 text-slate-500'
-                  }`}
-                >
-                  <RefreshCw
-                    className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`}
-                  />
-                </button>
-              </div>
-
-              {/* Center IP (Tap to copy) */}
-              <button
-                type="button"
-                onClick={handleWidgetIpCopy}
-                className="text-left group focus:outline-none"
-                title="Tap to copy IP address"
-              >
-                <div className="font-mono tabular-nums text-[17px] font-bold tracking-tight leading-snug break-all group-hover:opacity-80 transition-opacity">
-                  {copiedWidgetIp ? 'Copied!' : ipv4.ip}
-                </div>
-              </button>
-
-              {/* Bottom Row */}
-              <div
-                className={`flex items-center gap-1.5 text-[11px] font-medium truncate ${
-                  isDarkGlass ? 'text-white/75' : 'text-slate-500'
-                }`}
-              >
-                <span>{flag}</span>
-                <span className="truncate">
-                  {localNet.connectionType}
-                  {showLatency ? ` · ${latencyDisplay} ms` : ''}
-                </span>
-              </div>
-            </div>
-            <div className={`mt-1.5 text-center text-[11px] font-medium leading-tight ${
-              isDarkGlass ? 'text-white/70' : 'text-slate-700 dark:text-slate-300'
-            }`}>
-              <div>IP Finder · Compact</div>
-              <div className="opacity-70">2 × 1</div>
-            </div>
+          {/* Both 2x1 Compact Widget Styles */}
+          <div className="grid grid-cols-1 gap-4">
+            {render2x1Card('dark')}
+            {render2x1Card('light')}
           </div>
 
           {/* 4x1 Wide Pill Bar */}
-          <div>
-            <span className="block text-[11px] font-medium text-white/60 mb-1.5">
-              4×1 Wide Pill Bar
+          <div className="pt-1">
+            <span className="block text-[10px] font-bold tracking-wider uppercase text-slate-600 dark:text-slate-300 mb-1.5">
+              3. 4×1 WIDE PILL BAR
             </span>
             <div
               role="button"
@@ -225,14 +267,14 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
               aria-label="4x1 Home Screen Pill Widget Preview"
               className={`w-full rounded-full px-4 py-3 flex items-center justify-between gap-3 cursor-pointer transition-transform duration-150 active:scale-[0.99] backdrop-blur-xl ${
                 isDarkGlass
-                  ? 'bg-[#CC1C1E2E] border border-[#33FFFFFF] text-white shadow-lg shadow-black/25'
-                  : 'bg-[#E6FFFFFF] border border-white/60 text-slate-900 shadow-lg shadow-black/15'
+                  ? 'bg-[#D91A2230] border border-white/15 text-white shadow-lg shadow-black/25'
+                  : 'bg-[#F8FAFC] border border-slate-200/90 text-slate-900 shadow-md shadow-black/10'
               }`}
             >
               {/* Left Side */}
               <button
                 type="button"
-                onClick={handleWidgetIpCopy}
+                onClick={(e) => handleWidgetIpCopy(e, isDarkGlass ? 'dark' : 'light')}
                 className="min-w-0 text-left focus:outline-none group"
               >
                 <div className="flex items-center gap-1.5">
@@ -259,7 +301,9 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
                 <div className="text-right leading-tight">
                   <div className="text-xs font-medium flex items-center justify-end gap-1 max-w-[130px] truncate">
                     <Signal className="w-3 h-3 shrink-0 opacity-75" />
-                    <span className="truncate">{ipv4.isp.split(' ')[0]} · {localNet.connectionType}</span>
+                    <span className="truncate">
+                      {ipv4.isp.split(' ')[0]} · {localNet.connectionType}
+                    </span>
                   </div>
                   <div
                     className={`text-[11px] font-mono tabular-nums ${
@@ -281,9 +325,7 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
                       : 'bg-slate-900/10 hover:bg-slate-900/15 text-slate-800'
                   }`}
                 >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                  />
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                 </button>
               </div>
             </div>
@@ -305,7 +347,7 @@ export const WidgetPreview: React.FC<WidgetPreviewProps> = ({
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-slate-700 dark:text-slate-300" />
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Jetpack Glance 2×2 Widget Layout
+                  Jetpack Glance 2×1 Dual-Style Widgets
                 </h3>
               </div>
               <div className="flex items-center gap-2">

@@ -119,7 +119,7 @@ export interface DnsRecordResult {
 
 export type DataSourcePreference = 'auto' | 'ipwho' | 'ipapi' | 'fallback';
 
-export type RefreshIntervalSec = 0 | 15 | 30 | 60;
+export type RefreshIntervalSec = number;
 
 export type WidgetThemeMode = 'dark-glass' | 'light-frosted';
 

@@ -56,7 +56,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   widgetTheme: 'dark-glass',
   widgetShowLatency: true,
-  refreshIntervalSec: 0,
+  refreshIntervalSec: 30,
   dataSource: 'auto',
   cards: DEFAULT_CARDS,
 };
@@ -150,6 +150,7 @@ export default function App() {
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(true);
+  const [countdownSec, setCountdownSec] = useState<number>(settings.refreshIntervalSec);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
@@ -225,19 +226,30 @@ export default function App() {
     } finally {
       setIsRefreshing(false);
       setIsInitialLoading(false);
+      setCountdownSec(settings.refreshIntervalSec);
     }
-  }, [settings.dataSource]);
+  }, [settings.dataSource, settings.refreshIntervalSec]);
 
   useEffect(() => {
     void refreshNetworkState();
   }, [refreshNetworkState]);
 
-  // Optional auto-refresh timer from Settings
+  // Live 1-second auto-refresh countdown timer
   useEffect(() => {
-    if (!settings.refreshIntervalSec) return;
+    if (!settings.refreshIntervalSec || settings.refreshIntervalSec <= 0) {
+      setCountdownSec(0);
+      return;
+    }
+    setCountdownSec(settings.refreshIntervalSec);
     const id = window.setInterval(() => {
-      void refreshNetworkState();
-    }, settings.refreshIntervalSec * 1000);
+      setCountdownSec((prev) => {
+        if (prev <= 1) {
+          void refreshNetworkState();
+          return settings.refreshIntervalSec;
+        }
+        return prev - 1;
+      });
+    }, 1000);
     return () => window.clearInterval(id);
   }, [settings.refreshIntervalSec, refreshNetworkState]);
 
@@ -482,9 +494,14 @@ export default function App() {
                 localNet={localNet}
                 connectionDetails={connectionDetails}
                 cards={settings.cards}
-                isRefreshing={isRefreshing}
+                isRefreshing = {isRefreshing}
+                refreshIntervalSec={settings.refreshIntervalSec}
+                countdownSec={countdownSec}
                 isPingPaused={isPingPaused}
                 onRefresh={() => void refreshNetworkState()}
+                onUpdateRefreshInterval={(sec) =>
+                  setSettings((s) => ({ ...s, refreshIntervalSec: sec }))
+                }
                 onCopy={(txt, lbl) => void handleCopy(txt, lbl)}
                 onShareSummary={() => void handleShareSummary()}
                 onInspectInLookup={handleInspectInLookup}

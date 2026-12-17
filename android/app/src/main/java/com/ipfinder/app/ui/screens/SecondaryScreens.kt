@@ -1,9 +1,11 @@
 package com.ipfinder.app.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -384,16 +386,44 @@ fun SettingsScreen(
         item {
             Card(shape = RoundedCornerShape(24.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Auto-Refresh Interval", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0 to "Manual", 15 to "15s", 30 to "30s", 60 to "60s").forEach { (sec, label) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Auto-Refresh Timer", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (settings.refreshIntervalSec == 0) "Manual" else "${settings.refreshIntervalSec}s",
+                            style = MonoTextStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(0 to "Off", 15 to "15s", 30 to "30s", 60 to "60s", 180 to "3m").forEach { (sec, label) ->
                             FilterChip(
                                 selected = settings.refreshIntervalSec == sec,
                                 onClick = { onUpdate(settings.copy(refreshIntervalSec = sec)) },
-                                label = { Text(label) }
+                                label = { Text(label, maxLines = 1) }
                             )
                         }
                     }
+                    Slider(
+                        value = settings.refreshIntervalSec.toFloat(),
+                        onValueChange = { raw ->
+                            val stepped = ((raw / 5f).toInt() * 5).coerceIn(0, 300)
+                            val next = if (stepped in 1..4) 5 else stepped
+                            onUpdate(settings.copy(refreshIntervalSec = next))
+                        },
+                        valueRange = 0f..300f
+                    )
+                    Text(
+                        "Applies to both the app and background home screen widgets (5s–300s).",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

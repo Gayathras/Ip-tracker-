@@ -30,13 +30,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import androidx.glance.appwidget.updateAll
 import com.ipfinder.app.data.*
 import com.ipfinder.app.ui.screens.*
 import com.ipfinder.app.ui.theme.GreenLatency
 import com.ipfinder.app.ui.theme.IPFinderTheme
-import com.ipfinder.app.widget.IpWidget2x2
-import com.ipfinder.app.widget.IpWidget4x1
+import com.ipfinder.app.widget.WidgetAutoRefreshScheduler
 import com.ipfinder.app.widget.WidgetStateStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -74,8 +72,32 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } catch (_: Exception) {
-            // Fallback to system default refresh rate
         }
+    }
+}
+
+private object SettingsStore {
+    private const val PREFS = "ipfinder_app_prefs"
+
+    fun load(context: Context): AppSettings {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return AppSettings(
+            darkTheme = p.getBoolean("darkTheme", false),
+            darkGlassWidget = p.getBoolean("darkGlassWidget", true),
+            showWidgetLatency = p.getBoolean("showWidgetLatency", true),
+            refreshIntervalSec = p.getInt("refreshIntervalSec", 30),
+            dataSource = p.getString("dataSource", "auto") ?: "auto"
+        )
+    }
+
+    fun save(context: Context, settings: AppSettings) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("darkTheme", settings.darkTheme)
+            .putBoolean("darkGlassWidget", settings.darkGlassWidget)
+            .putBoolean("showWidgetLatency", settings.showWidgetLatency)
+            .putInt("refreshIntervalSec", settings.refreshIntervalSec)
+            .putString("dataSource", settings.dataSource)
+            .apply()
     }
 }
 
@@ -126,7 +148,7 @@ fun IPFinderApp() {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeTab by remember { mutableStateOf(NavTab.HOME) }
-    var settings by remember { mutableStateOf(AppSettings()) }
+    var settings by remember { mutableStateOf(SettingsStore.load(context)) }
     var ipv4 by remember { mutableStateOf(IpMetadata()) }
     var ipv6 by remember { mutableStateOf(Ipv6Metadata()) }
     var localNet by remember { mutableStateOf(NetworkRepository.readNativeLocalNetwork(context)) }
@@ -146,6 +168,7 @@ fun IPFinderApp() {
     var isInitialLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isPingPaused by remember { mutableStateOf(false) }
+    var countdownSec by remember { mutableIntStateOf(settings.refreshIntervalSec) }
 
     // Keep system status bar clock/icons legible in both Light and Dark mode
     SideEffect {
@@ -155,6 +178,11 @@ fun IPFinderApp() {
             window.statusBarColor = if (settings.darkTheme) 0xFF0E1015.toInt() else 0xFFF7F8FA.toInt()
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !settings.darkTheme
         }
+    }
+
+    fun updateSettings(next: AppSettings) {
+        settings = next
+        SettingsStore.save(context, next)
     }
 
     fun copyToClipboard(text: String, label: String) {
@@ -197,10 +225,10 @@ fun IPFinderApp() {
             radio = local.radioLabel,
             colo = colo,
             latencyMs = pingTargets.firstOrNull()?.currentMs?.toInt() ?: rtt,
-            darkGlass = darkGlass
+            darkGlass = darkGlass,
+            isRefreshing = false
         )
-        IpWidget2x2().updateAll(context)
-        IpWidget4x1().updateAll(context)
+        WidgetStateStore.updateAllWidgets(context)
     }
 
     suspend fun refreshAll() = coroutineScope {
@@ -231,8 +259,10 @@ fun IPFinderApp() {
 
         isRefreshing = false
         isInitialLoading = false
+        if (settings.refreshIntervalSec > 0) {
+            countdownSec = settings.refreshIntervalSec
+        }
 
-        // Sync home screen widgets after UI settles
         launch {
             syncWidgets(fetchedV4, nativeLocal, colo, rtt, settings.darkGlassWidget)
         }
@@ -261,11 +291,21 @@ fun IPFinderApp() {
         }
     }
 
+    // Live 1-second countdown timer + background AlarmManager schedule
     LaunchedEffect(settings.refreshIntervalSec) {
-        if (settings.refreshIntervalSec > 0) {
-            while (true) {
-                delay(settings.refreshIntervalSec * 1000L)
+        WidgetAutoRefreshScheduler.schedule(context, settings.refreshIntervalSec)
+        if (settings.refreshIntervalSec <= 0) {
+            countdownSec = 0
+            return@LaunchedEffect
+        }
+        countdownSec = settings.refreshIntervalSec
+        while (true) {
+            delay(1000L)
+            if (countdownSec <= 1) {
                 refreshAll()
+                countdownSec = settings.refreshIntervalSec
+            } else {
+                countdownSec -= 1
             }
         }
     }
@@ -359,13 +399,18 @@ fun IPFinderApp() {
                             connectionDetails = connectionDetails,
                             visibleCards = settings.visibleCards,
                             isRefreshing = isRefreshing,
+                            refreshIntervalSec = settings.refreshIntervalSec,
+                            countdownSec = countdownSec,
                             darkGlassWidget = settings.darkGlassWidget,
                             showWidgetLatency = settings.showWidgetLatency,
                             onRefresh = { scope.launch { refreshAll() } },
+                            onUpdateRefreshInterval = { sec ->
+                                updateSettings(settings.copy(refreshIntervalSec = sec))
+                            },
                             onCopy = ::copyToClipboard,
                             onShareSummary = ::shareSummary,
                             onOpenPingTab = { activeTab = NavTab.PING },
-                            onUpdateVisibleCards = { settings = settings.copy(visibleCards = it) }
+                            onUpdateVisibleCards = { updateSettings(settings.copy(visibleCards = it)) }
                         )
 
                         NavTab.LOOKUP -> LookupScreen(
@@ -400,7 +445,7 @@ fun IPFinderApp() {
 
                         NavTab.SETTINGS -> SettingsScreen(
                             settings = settings,
-                            onUpdate = { settings = it }
+                            onUpdate = ::updateSettings
                         )
                     }
                 }

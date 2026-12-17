@@ -114,21 +114,29 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </section>
 
       {/* Auto Refresh Interval */}
-      <section className="rounded-3xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-slate-800 p-5">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-          Public IP Refresh Interval
-        </h2>
-        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          Choose how often public IPv4/IPv6 metadata is automatically refreshed.
-        </p>
+      <section className="rounded-3xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Auto-Refresh Timer
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Adjust how often public IP and companion widgets refresh automatically.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-[#F7F8FA] dark:bg-[#0E1015] border border-slate-200 dark:border-slate-700 font-mono tabular-nums text-xs font-semibold text-slate-800 dark:text-slate-100 shrink-0">
+            {settings.refreshIntervalSec === 0 ? 'Manual' : `${settings.refreshIntervalSec}s`}
+          </span>
+        </div>
 
-        <div className="mt-4 grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-5 gap-2">
           {(
             [
-              { val: 0, label: 'Manual' },
+              { val: 0, label: 'Off' },
               { val: 15, label: '15s' },
               { val: 30, label: '30s' },
               { val: 60, label: '60s' },
+              { val: 180, label: '3m' },
             ] as Array<{ val: RefreshIntervalSec; label: string }>
           ).map((item) => (
             <button
@@ -144,6 +152,29 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               {item.label}
             </button>
           ))}
+        </div>
+
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Custom interval (5s – 300s)</span>
+            <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
+              {settings.refreshIntervalSec === 0 ? 'Off' : `${settings.refreshIntervalSec}s`}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={300}
+            step={5}
+            value={settings.refreshIntervalSec}
+            onChange={(e) => {
+              const raw = Number(e.target.value);
+              const next = raw > 0 && raw < 5 ? 5 : raw;
+              update({ refreshIntervalSec: next });
+            }}
+            aria-label="Custom auto-refresh interval slider"
+            className="w-full accent-[#111111] dark:accent-white cursor-pointer"
+          />
         </div>
       </section>
 

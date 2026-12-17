@@ -118,9 +118,9 @@ data class SubnetCalculation(
 
 data class AppSettings(
     val darkTheme: Boolean = false,
-    val darkGlassWidget: Boolean = false,
+    val darkGlassWidget: Boolean = true,
     val showWidgetLatency: Boolean = true,
-    val refreshIntervalSec: Int = 0,
+    val refreshIntervalSec: Int = 30,
     val dataSource: String = "auto",
     val visibleCards: List<CardId> = CardId.entries.toList()
 )

@@ -4,8 +4,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,15 +40,19 @@ fun HomeScreen(
     connectionDetails: ConnectionDetails,
     visibleCards: List<CardId>,
     isRefreshing: Boolean,
+    refreshIntervalSec: Int,
+    countdownSec: Int,
     darkGlassWidget: Boolean,
     showWidgetLatency: Boolean,
     onRefresh: () -> Unit,
+    onUpdateRefreshInterval: (Int) -> Unit,
     onCopy: (String, String) -> Unit,
     onShareSummary: () -> Unit,
     onOpenPingTab: () -> Unit,
     onUpdateVisibleCards: (List<CardId>) -> Unit
 ) {
     var showCustomizeDialog by remember { mutableStateOf(false) }
+    var showTimerDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -60,7 +66,10 @@ fun HomeScreen(
                         ipv4 = ipv4,
                         localNet = localNet,
                         isRefreshing = isRefreshing,
+                        refreshIntervalSec = refreshIntervalSec,
+                        countdownSec = countdownSec,
                         onRefresh = onRefresh,
+                        onOpenTimerDialog = { showTimerDialog = true },
                         onCopy = onCopy,
                         onShareSummary = onShareSummary
                     )
@@ -136,6 +145,16 @@ fun HomeScreen(
             }
         )
     }
+    if (showTimerDialog) {
+        AutoRefreshTimerDialog(
+            currentSec = refreshIntervalSec,
+            onDismiss = { showTimerDialog = false },
+            onSave = { sec ->
+                onUpdateRefreshInterval(sec)
+                showTimerDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -143,7 +162,10 @@ private fun HeroIpv4Section(
     ipv4: IpMetadata,
     localNet: LocalNetworkInfo,
     isRefreshing: Boolean,
+    refreshIntervalSec: Int,
+    countdownSec: Int,
     onRefresh: () -> Unit,
+    onOpenTimerDialog: () -> Unit,
     onCopy: (String, String) -> Unit,
     onShareSummary: () -> Unit
 ) {
@@ -157,16 +179,41 @@ private fun HeroIpv4Section(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPill(label = "IPv4", dotColor = GreenLatency)
                 StatusPill(label = localNet.connectionType, icon = Icons.Outlined.SignalCellularAlt)
             }
 
-            IconButton(onClick = onRefresh, enabled = !isRefreshing) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = "Refresh IP"
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                        .clickable { onOpenTimerDialog() }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Timer,
+                        contentDescription = "Auto refresh timer",
+                        modifier = Modifier.size(13.dp),
+                        tint = if (refreshIntervalSec > 0) GreenLatency else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (refreshIntervalSec > 0) "${countdownSec}s" else "Manual",
+                        style = MonoTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+
+                IconButton(onClick = onRefresh, enabled = !isRefreshing) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Refresh IP"
+                    )
+                }
             }
         }
 
@@ -491,6 +538,7 @@ private fun InAppWidgetPreviewCard(
 ) {
     val latency = (livePingMs?.toInt() ?: connectionDetails.latencyMs)
     val flag = NetworkRepository.countryCodeToFlag(ipv4.countryCode)
+    val shortIsp = ipv4.isp.substringBefore(",").take(16)
 
     Column(
         modifier = Modifier
@@ -498,100 +546,247 @@ private fun InAppWidgetPreviewCard(
             .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFFDBE4F7), Color(0xFFC9D6EE))
+                    listOf(Color(0xFFE2E8F5), Color(0xFFD2DCEB))
                 )
             )
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            "Home Screen Widget Preview (2×1 & 4×1)",
+            "Home Screen Widget Styles (2×1 & 4×1)",
             fontSize = 12.sp,
             color = Color(0xFF334155),
             fontWeight = FontWeight.Medium
         )
 
-        // 2x1 Compact Card matching Pixel Launcher aesthetic
-        val cardBg = if (darkGlass) Color(0xCC1C1E2E) else Color.White
-        val primaryInk = if (darkGlass) Color.White else Color(0xFF111318)
-        val mutedInk = if (darkGlass) Color.White.copy(alpha = 0.72f) else Color(0xFF64748B)
+        // 1. Dark Glassmorphism 2x1 Card
+        Text(
+            "1. DARK GLASSMORPHISM",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF475569)
+        )
+        Compact2x1PreviewTile(
+            ip = ipv4.ip,
+            country = ipv4.country,
+            flag = flag,
+            isp = shortIsp,
+            connectionType = localNet.connectionType,
+            latency = latency,
+            showLatency = showLatency,
+            isDarkGlass = true,
+            onCopyIp = onCopyIp,
+            onRefresh = onRefresh
+        )
 
-        Box(
+        // 2. Material You Light 2x1 Card
+        Text(
+            "2. MATERIAL YOU LIGHT",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF475569)
+        )
+        Compact2x1PreviewTile(
+            ip = ipv4.ip,
+            country = ipv4.country,
+            flag = flag,
+            isp = shortIsp,
+            connectionType = localNet.connectionType,
+            latency = latency,
+            showLatency = showLatency,
+            isDarkGlass = false,
+            onCopyIp = onCopyIp,
+            onRefresh = onRefresh
+        )
+
+        // 4x1 Wide Pill Bar
+        val pillBg = if (darkGlass) Color(0xD91A2230) else Color(0xFFF8FAFC)
+        val pillInk = if (darkGlass) Color.White else Color(0xFF0F172A)
+        val pillMuted = if (darkGlass) Color(0xB8CBD5E1) else Color(0xFF475569)
+        Row(
             modifier = Modifier
-                .width(210.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(cardBg)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(pillBg)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.clickable { onCopyIp() }) {
+                Text(ipv4.ip, style = MonoTextStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold), color = pillInk)
+                Text("IPv4 · Updated just now", fontSize = 11.sp, color = pillMuted)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(localNet.connectionType, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = pillInk)
+                Text(
+                    "$flag ${connectionDetails.dataCenterCode}" + if (showLatency) " · $latency ms" else "",
+                    style = MonoTextStyle.copy(fontSize = 11.sp),
+                    color = pillMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Compact2x1PreviewTile(
+    ip: String,
+    country: String,
+    flag: String,
+    isp: String,
+    connectionType: String,
+    latency: Int,
+    showLatency: Boolean,
+    isDarkGlass: Boolean,
+    onCopyIp: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val bgBrush = if (isDarkGlass) {
+        Brush.linearGradient(listOf(Color(0xFF283447), Color(0xFF1A2230)))
+    } else {
+        Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF8FAFC)))
+    }
+    val primaryInk = if (isDarkGlass) Color.White else Color(0xFF0F172A)
+    val mutedInk = if (isDarkGlass) Color(0xB8CBD5E1) else Color(0xFF475569)
+    val badgeBg = if (isDarkGlass) Color(0xFF173D36) else Color(0xFFE6F7EE)
+    val badgeInk = if (isDarkGlass) Color(0xFF34D399) else Color(0xFF15803D)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(bgBrush)
+            .border(
+                1.dp,
+                if (isDarkGlass) Color.White.copy(alpha = 0.16f) else Color(0xFFE2E8F0),
+                RoundedCornerShape(22.dp)
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isDarkGlass) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(GreenLatency))
+                    } else {
                         Icon(
                             Icons.Outlined.Public,
                             contentDescription = null,
                             tint = mutedInk,
                             modifier = Modifier.size(14.dp)
                         )
-                        Text(
-                            ipv4.country,
-                            fontSize = 11.sp,
-                            color = mutedInk,
-                            fontWeight = FontWeight.Medium
-                        )
                     }
-                    Icon(
-                        Icons.Outlined.Refresh,
-                        contentDescription = "Refresh widget",
-                        tint = mutedInk,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable { onRefresh() }
+                    Text(
+                        "IPv4 • $connectionType",
+                        fontSize = 11.sp,
+                        color = if (isDarkGlass) Color(0xFFE2E8F0) else mutedInk,
+                        fontWeight = FontWeight.Medium
                     )
                 }
-
-                Text(
-                    text = ipv4.ip,
-                    style = MonoTextStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
-                    color = primaryInk,
-                    modifier = Modifier.clickable { onCopyIp() }
+                Icon(
+                    Icons.Outlined.Refresh,
+                    contentDescription = "Refresh widget",
+                    tint = mutedInk,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { onRefresh() }
                 )
+            }
 
+            Text(
+                text = ip,
+                style = MonoTextStyle.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+                color = primaryInk,
+                modifier = Modifier.clickable { onCopyIp() }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "$flag ${localNet.connectionType}" + if (showLatency) " · $latency ms" else "",
+                    text = "$flag $country • $isp",
                     fontSize = 11.sp,
                     color = mutedInk
                 )
-            }
-        }
-
-        // 4x1 Wide Pill Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(CircleShape)
-                .background(cardBg)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.clickable { onCopyIp() }) {
-                Text(ipv4.ip, style = MonoTextStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold), color = primaryInk)
-                Text("IPv4 · Updated just now", fontSize = 11.sp, color = mutedInk)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(localNet.connectionType, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = primaryInk)
-                Text(
-                    "$flag ${connectionDetails.dataCenterCode}" + if (showLatency) " · $latency ms" else "",
-                    style = MonoTextStyle.copy(fontSize = 11.sp),
-                    color = mutedInk
-                )
+                if (showLatency) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "$latency ms",
+                            style = MonoTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = badgeInk
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun AutoRefreshTimerDialog(
+    currentSec: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit
+) {
+    var selectedSec by remember { mutableIntStateOf(currentSec) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Auto-Refresh Timer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (selectedSec == 0) "Manual refresh only"
+                    else "Refresh IP & widgets every $selectedSec seconds",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(0 to "Off", 15 to "15s", 30 to "30s", 60 to "60s", 180 to "3m").forEach { (sec, label) ->
+                        FilterChip(
+                            selected = selectedSec == sec,
+                            onClick = { selectedSec = sec },
+                            label = { Text(label, fontSize = 11.sp, maxLines = 1) }
+                        )
+                    }
+                }
+
+                Text("Custom interval: ${if (selectedSec == 0) "Off" else "${selectedSec}s"}", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Slider(
+                    value = selectedSec.toFloat(),
+                    onValueChange = { raw ->
+                        val stepped = ((raw / 5f).toInt() * 5).coerceIn(0, 300)
+                        selectedSec = if (stepped in 1..4) 5 else stepped
+                    },
+                    valueRange = 0f..300f
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(selectedSec) }) {
+                Text("Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
