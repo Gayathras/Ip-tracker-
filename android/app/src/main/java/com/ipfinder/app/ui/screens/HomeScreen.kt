@@ -498,62 +498,72 @@ private fun InAppWidgetPreviewCard(
             .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF1F263B), Color(0xFF131722))
+                    listOf(Color(0xFFDBE4F7), Color(0xFFC9D6EE))
                 )
             )
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            "Home Screen Widget Preview (2×2 & 4×1)",
+            "Home Screen Widget Preview (2×1 & 4×1)",
             fontSize = 12.sp,
-            color = Color.White.copy(alpha = 0.72f),
+            color = Color(0xFF334155),
             fontWeight = FontWeight.Medium
         )
 
-        // 2x2 Compact Glass Card
+        // 2x1 Compact Card matching Pixel Launcher aesthetic
+        val cardBg = if (darkGlass) Color(0xCC1C1E2E) else Color.White
+        val primaryInk = if (darkGlass) Color.White else Color(0xFF111318)
+        val mutedInk = if (darkGlass) Color.White.copy(alpha = 0.72f) else Color(0xFF64748B)
+
         Box(
             modifier = Modifier
-                .width(230.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(if (darkGlass) Color(0xCC1C1E2E) else Color(0xEBFFFFFF))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(26.dp))
-                .padding(16.dp)
+                .width(210.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(cardBg)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            val fg = if (darkGlass) Color.White else Color(0xFF111318)
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "● IPv4 • ${localNet.connectionType}",
-                        fontSize = 11.sp,
-                        color = fg.copy(alpha = 0.9f),
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            Icons.Outlined.Public,
+                            contentDescription = null,
+                            tint = mutedInk,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            ipv4.country,
+                            fontSize = 11.sp,
+                            color = mutedInk,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     Icon(
                         Icons.Outlined.Refresh,
                         contentDescription = "Refresh widget",
-                        tint = fg.copy(alpha = 0.85f),
+                        tint = mutedInk,
                         modifier = Modifier
-                            .size(18.dp)
+                            .size(16.dp)
                             .clickable { onRefresh() }
                     )
                 }
 
                 Text(
                     text = ipv4.ip,
-                    style = MonoTextStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                    color = fg,
+                    style = MonoTextStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    color = primaryInk,
                     modifier = Modifier.clickable { onCopyIp() }
                 )
 
                 Text(
-                    text = "$flag ${localNet.radioLabel} • ${ipv4.country}" + if (showLatency) " • $latency ms" else "",
+                    text = "$flag ${localNet.connectionType}" + if (showLatency) " · $latency ms" else "",
                     fontSize = 11.sp,
-                    color = fg.copy(alpha = 0.75f)
+                    color = mutedInk
                 )
             }
         }
@@ -563,23 +573,21 @@ private fun InAppWidgetPreviewCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CircleShape)
-                .background(if (darkGlass) Color(0xCC1C1E2E) else Color(0xEBFFFFFF))
-                .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                .background(cardBg)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val fg = if (darkGlass) Color.White else Color(0xFF111318)
             Column(modifier = Modifier.clickable { onCopyIp() }) {
-                Text(ipv4.ip, style = MonoTextStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold), color = fg)
-                Text("IPv4 · Updated just now", fontSize = 11.sp, color = fg.copy(alpha = 0.65f))
+                Text(ipv4.ip, style = MonoTextStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold), color = primaryInk)
+                Text("IPv4 · Updated just now", fontSize = 11.sp, color = mutedInk)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(localNet.connectionType, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
+                Text(localNet.connectionType, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = primaryInk)
                 Text(
                     "$flag ${connectionDetails.dataCenterCode}" + if (showLatency) " · $latency ms" else "",
                     style = MonoTextStyle.copy(fontSize = 11.sp),
-                    color = fg.copy(alpha = 0.75f)
+                    color = mutedInk
                 )
             }
         }

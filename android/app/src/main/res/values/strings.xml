@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">IP Finder</string>
-    <string name="widget_2x2_name">IP Finder (2×2 Glass)</string>
-    <string name="widget_4x1_name">IP Finder (4×1 Pill Bar)</string>
+    <string name="widget_2x2_name">IP Finder · Compact</string>
+    <string name="widget_4x1_name">IP Finder · Pill Bar</string>
 </resources>

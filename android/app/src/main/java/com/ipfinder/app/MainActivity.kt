@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -37,14 +38,43 @@ import com.ipfinder.app.ui.theme.IPFinderTheme
 import com.ipfinder.app.widget.IpWidget2x2
 import com.ipfinder.app.widget.IpWidget4x1
 import com.ipfinder.app.widget.WidgetStateStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestMaxRefreshRate()
         setContent {
             IPFinderApp()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestMaxRefreshRate() {
+        try {
+            val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = currentDisplay.mode
+            val bestMode = currentDisplay.supportedModes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+                window.attributes = window.attributes.apply {
+                    preferredDisplayModeId = bestMode.modeId
+                }
+            }
+        } catch (_: Exception) {
+            // Fallback to system default refresh rate
         }
     }
 }
@@ -150,15 +180,44 @@ fun IPFinderApp() {
         context.startActivity(Intent.createChooser(intent, "Share Network Summary"))
     }
 
-    suspend fun refreshAll() {
+    suspend fun syncWidgets(
+        v4: IpMetadata,
+        local: LocalNetworkInfo,
+        colo: String,
+        rtt: Int,
+        darkGlass: Boolean
+    ) {
+        WidgetStateStore.save(
+            context = context,
+            ip = v4.ip,
+            country = v4.country,
+            countryCode = v4.countryCode,
+            isp = v4.isp,
+            connectionType = local.connectionType,
+            radio = local.radioLabel,
+            colo = colo,
+            latencyMs = pingTargets.firstOrNull()?.currentMs?.toInt() ?: rtt,
+            darkGlass = darkGlass
+        )
+        IpWidget2x2().updateAll(context)
+        IpWidget4x1().updateAll(context)
+    }
+
+    suspend fun refreshAll() = coroutineScope {
         isRefreshing = true
-        val fetchedV4 = NetworkRepository.fetchPublicIpv4(settings.dataSource)
+        val v4Deferred = async { NetworkRepository.fetchPublicIpv4(settings.dataSource) }
+        val traceDeferred = async { NetworkRepository.fetchCloudflareTrace() }
+
+        val fetchedV4 = v4Deferred.await()
+        val trace = traceDeferred.await()
         ipv4 = fetchedV4
+
         val fetchedV6 = NetworkRepository.fetchPublicIpv6(fetchedV4)
         ipv6 = fetchedV6
+
         val nativeLocal = NetworkRepository.readNativeLocalNetwork(context)
         localNet = nativeLocal
-        val trace = NetworkRepository.fetchCloudflareTrace()
+
         val colo = trace?.first ?: "NRT"
         val rtt = trace?.second ?: 11
         connectionDetails = ConnectionDetails(
@@ -170,36 +229,36 @@ fun IPFinderApp() {
         )
         globalRegions = NetworkRepository.computeGlobalRegions(fetchedV4.latitude, fetchedV4.longitude, rtt)
 
-        WidgetStateStore.save(
-            context = context,
-            ip = fetchedV4.ip,
-            country = fetchedV4.country,
-            countryCode = fetchedV4.countryCode,
-            isp = fetchedV4.isp,
-            connectionType = nativeLocal.connectionType,
-            radio = nativeLocal.radioLabel,
-            colo = colo,
-            latencyMs = pingTargets.firstOrNull()?.currentMs?.toInt() ?: rtt
-        )
-        IpWidget2x2().updateAll(context)
-        IpWidget4x1().updateAll(context)
         isRefreshing = false
         isInitialLoading = false
+
+        // Sync home screen widgets after UI settles
+        launch {
+            syncWidgets(fetchedV4, nativeLocal, colo, rtt, settings.darkGlassWidget)
+        }
     }
 
-    suspend fun runPingCycle() {
+    suspend fun runPingCycle() = coroutineScope {
         val updated = pingTargets.map { target ->
-            val ms = NetworkRepository.measureHttpPing(target.url)
-            target.copy(
-                currentMs = ms,
-                samplesMs = (target.samplesMs + ms).takeLast(24)
-            )
-        }
+            async {
+                val ms = NetworkRepository.measureHttpPing(target.url)
+                target.copy(
+                    currentMs = ms,
+                    samplesMs = (target.samplesMs + ms).takeLast(24)
+                )
+            }
+        }.awaitAll()
         pingTargets = updated
     }
 
     LaunchedEffect(settings.dataSource) {
         refreshAll()
+    }
+
+    LaunchedEffect(settings.darkGlassWidget) {
+        if (!isInitialLoading) {
+            syncWidgets(ipv4, localNet, connectionDetails.dataCenterCode, connectionDetails.latencyMs, settings.darkGlassWidget)
+        }
     }
 
     LaunchedEffect(settings.refreshIntervalSec) {
@@ -214,7 +273,7 @@ fun IPFinderApp() {
     LaunchedEffect(isPingPaused) {
         while (!isPingPaused) {
             runPingCycle()
-            delay(3000L)
+            delay(3500L)
         }
     }
 

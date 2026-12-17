@@ -118,7 +118,7 @@ data class SubnetCalculation(
 
 data class AppSettings(
     val darkTheme: Boolean = false,
-    val darkGlassWidget: Boolean = true,
+    val darkGlassWidget: Boolean = false,
     val showWidgetLatency: Boolean = true,
     val refreshIntervalSec: Int = 0,
     val dataSource: String = "auto",

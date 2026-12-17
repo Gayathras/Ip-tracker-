@@ -42,7 +42,8 @@ object WidgetStateStore {
         connectionType: String,
         radio: String,
         colo: String,
-        latencyMs: Int
+        latencyMs: Int,
+        darkGlass: Boolean = false
     ) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("ip", ip)
@@ -53,6 +54,7 @@ object WidgetStateStore {
             .putString("radio", radio)
             .putString("colo", colo)
             .putInt("latencyMs", latencyMs)
+            .putBoolean("darkGlass", darkGlass)
             .apply()
     }
 
@@ -66,7 +68,8 @@ object WidgetStateStore {
             connectionType = p.getString("connectionType", "Cellular") ?: "Cellular",
             radio = p.getString("radio", "5G") ?: "5G",
             colo = p.getString("colo", "NRT") ?: "NRT",
-            latencyMs = p.getInt("latencyMs", 36)
+            latencyMs = p.getInt("latencyMs", 36),
+            darkGlass = p.getBoolean("darkGlass", false)
         )
     }
 }
@@ -79,7 +82,8 @@ data class WidgetSnapshot(
     val connectionType: String,
     val radio: String,
     val colo: String,
-    val latencyMs: Int
+    val latencyMs: Int,
+    val darkGlass: Boolean = false
 )
 
 class RefreshWidgetAction : ActionCallback {
@@ -92,6 +96,7 @@ class RefreshWidgetAction : ActionCallback {
         val local = NetworkRepository.readNativeLocalNetwork(context)
         val trace = NetworkRepository.fetchCloudflareTrace()
         val ping = NetworkRepository.measureHttpPing("https://dns.google/resolve?name=example.com&type=A")
+        val existing = WidgetStateStore.read(context)
         WidgetStateStore.save(
             context = context,
             ip = v4.ip,
@@ -101,7 +106,8 @@ class RefreshWidgetAction : ActionCallback {
             connectionType = local.connectionType,
             radio = local.radioLabel,
             colo = trace?.first ?: "NRT",
-            latencyMs = ping?.toInt() ?: trace?.second ?: 36
+            latencyMs = ping?.toInt() ?: trace?.second ?: 36,
+            darkGlass = existing.darkGlass
         )
         IpWidget2x2().updateAll(context)
         IpWidget4x1().updateAll(context)
@@ -125,7 +131,7 @@ class IpWidget2x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetStateStore.read(context)
         provideContent {
-            CompactGlassWidgetContent(snap)
+            Compact2x1WidgetContent(snap)
         }
     }
 }
@@ -140,70 +146,75 @@ class IpWidget4x1 : GlanceAppWidget() {
 }
 
 @Composable
-private fun CompactGlassWidgetContent(snap: WidgetSnapshot) {
+private fun Compact2x1WidgetContent(snap: WidgetSnapshot) {
+    val bgColor = if (snap.darkGlass) Color(0xCC1C1E2E) else Color(0xFFFFFFFF)
+    val primaryInk = if (snap.darkGlass) Color.White else Color(0xFF111318)
+    val mutedInk = if (snap.darkGlass) Color(0xB3FFFFFF) else Color(0xFF64748B)
     val flag = NetworkRepository.countryCodeToFlag(snap.countryCode)
+
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(ColorProvider(Color(0xCC1C1E2E)))
-            .cornerRadius(26.dp)
-            .padding(14.dp)
+            .background(ColorProvider(bgColor))
+            .cornerRadius(24.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
             .clickable(actionStartActivity<MainActivity>())
     ) {
-        Column(modifier = GlanceModifier.fillMaxSize()) {
+        Column(
+            modifier = GlanceModifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Top Row: Globe + Country/Network + Compact Refresh
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = GlanceModifier
-                        .background(ColorProvider(Color(0x26FFFFFF)))
-                        .cornerRadius(99.dp)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "● IPv4 • ${snap.connectionType}",
-                        style = TextStyle(color = ColorProvider(Color.White), fontSize = 11.sp)
-                    )
-                }
+                Text(
+                    text = "🌐 ${snap.country}",
+                    style = TextStyle(
+                        color = ColorProvider(mutedInk),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
                 Spacer(GlanceModifier.defaultWeight())
-                Box(
-                    modifier = GlanceModifier
-                        .size(28.dp)
-                        .cornerRadius(14.dp)
-                        .background(ColorProvider(Color(0x1FFFFFFF)))
-                        .clickable(actionRunCallback<RefreshWidgetAction>()),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "↻",
-                        style = TextStyle(
-                            color = ColorProvider(Color.White),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                }
+                Text(
+                    text = "↻",
+                    style = TextStyle(
+                        color = ColorProvider(mutedInk),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    modifier = GlanceModifier.clickable(actionRunCallback<RefreshWidgetAction>())
+                )
             }
 
-            Spacer(GlanceModifier.defaultWeight())
+            Spacer(GlanceModifier.height(4.dp))
 
+            // Center: Bold Monospace IPv4 Address (Tap to copy)
             Text(
                 text = snap.ip,
                 style = TextStyle(
-                    color = ColorProvider(Color.White),
-                    fontSize = 17.sp,
+                    color = ColorProvider(primaryInk),
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 ),
+                maxLines = 1,
                 modifier = GlanceModifier.clickable(actionRunCallback<CopyWidgetIpAction>())
             )
 
-            Spacer(GlanceModifier.defaultWeight())
+            Spacer(GlanceModifier.height(4.dp))
 
+            // Bottom: Compact radio, flag, latency
             Text(
-                text = "$flag ${snap.radio} • ${snap.country} • ${snap.latencyMs} ms",
-                style = TextStyle(color = ColorProvider(Color(0xB8FFFFFF)), fontSize = 11.sp)
+                text = "$flag ${snap.connectionType} · ${snap.latencyMs} ms",
+                style = TextStyle(
+                    color = ColorProvider(mutedInk),
+                    fontSize = 11.sp
+                ),
+                maxLines = 1
             )
         }
     }
@@ -211,11 +222,15 @@ private fun CompactGlassWidgetContent(snap: WidgetSnapshot) {
 
 @Composable
 private fun WidePillWidgetContent(snap: WidgetSnapshot) {
+    val bgColor = if (snap.darkGlass) Color(0xCC1C1E2E) else Color(0xFFFFFFFF)
+    val primaryInk = if (snap.darkGlass) Color.White else Color(0xFF111318)
+    val mutedInk = if (snap.darkGlass) Color(0xB3FFFFFF) else Color(0xFF64748B)
     val flag = NetworkRepository.countryCodeToFlag(snap.countryCode)
+
     Row(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(ColorProvider(Color(0xCC1C1E2E)))
+            .background(ColorProvider(bgColor))
             .cornerRadius(99.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .clickable(actionStartActivity<MainActivity>()),
@@ -225,15 +240,17 @@ private fun WidePillWidgetContent(snap: WidgetSnapshot) {
             Text(
                 text = snap.ip,
                 style = TextStyle(
-                    color = ColorProvider(Color.White),
+                    color = ColorProvider(primaryInk),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
-                )
+                ),
+                maxLines = 1
             )
             Text(
                 text = "IPv4 • Updated just now",
-                style = TextStyle(color = ColorProvider(Color(0xA6FFFFFF)), fontSize = 10.sp)
+                style = TextStyle(color = ColorProvider(mutedInk), fontSize = 10.sp),
+                maxLines = 1
             )
         }
 
@@ -242,15 +259,17 @@ private fun WidePillWidgetContent(snap: WidgetSnapshot) {
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = "${snap.isp.substringBefore(" ")} • ${snap.connectionType}",
-                style = TextStyle(color = ColorProvider(Color.White), fontSize = 11.sp)
+                style = TextStyle(color = ColorProvider(primaryInk), fontSize = 11.sp),
+                maxLines = 1
             )
             Text(
                 text = "$flag ${snap.colo} • ${snap.latencyMs} ms",
                 style = TextStyle(
-                    color = ColorProvider(Color(0xB8FFFFFF)),
+                    color = ColorProvider(mutedInk),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace
-                )
+                ),
+                maxLines = 1
             )
         }
 
@@ -260,13 +279,13 @@ private fun WidePillWidgetContent(snap: WidgetSnapshot) {
             modifier = GlanceModifier
                 .size(28.dp)
                 .cornerRadius(14.dp)
-                .background(ColorProvider(Color(0x26FFFFFF)))
+                .background(ColorProvider(if (snap.darkGlass) Color(0x26FFFFFF) else Color(0x14000000)))
                 .clickable(actionRunCallback<RefreshWidgetAction>()),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "↻",
-                style = TextStyle(color = ColorProvider(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                style = TextStyle(color = ColorProvider(primaryInk), fontSize = 14.sp, fontWeight = FontWeight.Bold)
             )
         }
     }
