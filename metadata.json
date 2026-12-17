@@ -1,0 +1,6 @@
+{
+  "name": "IP Finder & Network Inspector",
+  "description": "Clean, ad-free IP lookup and network diagnostics app with live ping, global edge latency, DNS/subnet tools, and a glassmorphism home screen widget preview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
