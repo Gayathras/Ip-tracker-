@@ -311,9 +311,15 @@ export const SpeedTestView: React.FC<SpeedTestViewProps> = ({
           )}
         </div>
 
-        {/* Error Alert */}
+        {/* Error / Partial Warning Alert */}
         {state.phase === 'error' && state.errorMessage && (
           <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-900 px-3.5 py-2.5 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{state.errorMessage}</span>
+          </div>
+        )}
+        {state.phase === 'complete' && state.errorMessage && (
+          <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/70 px-3.5 py-2.5 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{state.errorMessage}</span>
           </div>

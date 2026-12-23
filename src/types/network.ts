@@ -163,6 +163,8 @@ export interface AppSettings {
   refreshIntervalSec: RefreshIntervalSec;
   dataSource: DataSourcePreference;
   cards: DashboardCardConfig[];
+  showStatusBarMeter?: boolean;
+  dailyDataLimitMb?: number;
 }
 
 export interface SignalStrengthSnapshot {

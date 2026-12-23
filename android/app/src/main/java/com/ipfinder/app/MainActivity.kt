@@ -12,10 +12,12 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -35,9 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.ipfinder.app.data.*
+import com.ipfinder.app.service.SpeedMonitorService
 import com.ipfinder.app.ui.screens.*
 import com.ipfinder.app.ui.theme.GreenLatency
 import com.ipfinder.app.ui.theme.IPFinderTheme
+import com.ipfinder.app.ui.theme.MonoTextStyle
 import com.ipfinder.app.ui.theme.RedLatency
 import com.ipfinder.app.widget.WidgetAutoRefreshScheduler
 import com.ipfinder.app.widget.WidgetStateStore
@@ -50,11 +54,26 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    private var openToolTrigger by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DataUsageStore.init(this)
+        openToolTrigger = intent?.getStringExtra(SpeedMonitorService.EXTRA_OPEN_TOOL)
         requestMaxRefreshRate()
         setContent {
-            IPFinderApp()
+            IPFinderApp(
+                pendingOpenTool = openToolTrigger,
+                onOpenToolConsumed = { openToolTrigger = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(SpeedMonitorService.EXTRA_OPEN_TOOL)?.let {
+            openToolTrigger = it
         }
     }
 
@@ -255,11 +274,15 @@ fun IpFinderBrandLogo(size: Dp = 32.dp) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IPFinderApp() {
+fun IPFinderApp(
+    pendingOpenTool: String? = null,
+    onOpenToolConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val liveTraffic by DataUsageStore.state.collectAsState()
 
     var activeTab by remember { mutableStateOf(NavTab.HOME) }
     var settings by remember { mutableStateOf(SettingsStore.load(context)) }
@@ -291,6 +314,23 @@ fun IPFinderApp() {
     var isReachabilityFailed by remember { mutableStateOf(false) }
     var offlineToolsBypass by remember { mutableStateOf(false) }
     var previewOffline by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingOpenTool) {
+        if (pendingOpenTool == "DATA_USAGE") {
+            previewOffline = false
+            initialToolView = ToolView.DATA_USAGE
+            activeTab = NavTab.TOOLS
+            onOpenToolConsumed()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        DataUsageStore.init(context)
+        while (true) {
+            DataUsageStore.sampleSystemTraffic(context)
+            delay(1000L)
+        }
+    }
 
     // Keep system status bar clock/icons legible in both Light and Dark mode
     SideEffect {
@@ -574,6 +614,29 @@ fun IPFinderApp() {
                             }
                         },
                         actions = {
+                            if (liveTraffic.showInTopBar) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)),
+                                    modifier = Modifier
+                                        .padding(end = 2.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            previewOffline = false
+                                            initialToolView = ToolView.DATA_USAGE
+                                            activeTab = NavTab.TOOLS
+                                        }
+                                ) {
+                                    Text(
+                                        text = "↓ ${DataUsageStore.formatRate(liveTraffic.rxBytesPerSec)}",
+                                        style = MonoTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                        color = GreenLatency,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     val snap = LookupHistoryItem(

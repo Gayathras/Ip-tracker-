@@ -691,7 +691,7 @@ fun SpeedTestScreen(
                         }
                     }
 
-                    // Error notice
+                    // Error / Partial Warning notice
                     if (state.phase == SpeedTestPhase.ERROR && state.errorMessage != null) {
                         Row(
                             modifier = Modifier
@@ -712,6 +712,28 @@ fun SpeedTestScreen(
                                 text = state.errorMessage ?: "Test failed",
                                 fontSize = 12.sp,
                                 color = RedLatency
+                            )
+                        }
+                    } else if (state.phase == SpeedTestPhase.COMPLETE && state.errorMessage != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AmberLatency.copy(alpha = 0.12f))
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = AmberLatency,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = state.errorMessage ?: "",
+                                fontSize = 12.sp,
+                                color = AmberLatency
                             )
                         }
                     }

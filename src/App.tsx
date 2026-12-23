@@ -29,6 +29,11 @@ import {
   measureHttpPing,
 } from './services/networkApi';
 import {
+  formatSpeedRate,
+  LiveTrafficSnapshot,
+  trafficTracker,
+} from './services/trafficTracker';
+import {
   AppSettings,
   ConnectionDetails,
   DashboardCardConfig,
@@ -63,6 +68,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   widgetShowLatency: true,
   refreshIntervalSec: 30,
   dataSource: 'auto',
+  showStatusBarMeter: true,
+  dailyDataLimitMb: 500,
   cards: DEFAULT_CARDS,
 };
 
@@ -192,8 +199,19 @@ export default function App() {
   const [offlineToolsBypass, setOfflineToolsBypass] = useState(false);
   const [countdownSec, setCountdownSec] = useState<number>(settings.refreshIntervalSec);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [liveTraffic, setLiveTraffic] = useState<LiveTrafficSnapshot>(() =>
+    trafficTracker.getSnapshot(),
+  );
   const toastTimerRef = useRef<number | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return trafficTracker.subscribe(setLiveTraffic);
+  }, []);
+
+  useEffect(() => {
+    trafficTracker.setConnectionType(localNet.connectionType);
+  }, [localNet.connectionType]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -548,6 +566,25 @@ export default function App() {
         </button>
 
         <div className="flex items-center gap-1.5">
+          {settings.showStatusBarMeter !== false && (
+            <button
+              type="button"
+              onClick={() => {
+                setToolsSubView('data_usage');
+                setActiveTab('tools');
+              }}
+              title="Open Data Usage & Live Speed Meter"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161922] text-[11px] font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            >
+              <span className="text-emerald-600 dark:text-emerald-400">
+                ↓ {formatSpeedRate(liveTraffic.rxBytesPerSec)}
+              </span>
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
+              <span className="hidden sm:inline text-blue-600 dark:text-blue-400">
+                ↑ {formatSpeedRate(liveTraffic.txBytesPerSec)}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleScrollToWidget}
@@ -732,8 +769,16 @@ export default function App() {
               speedHistory={speedHistory}
               pingTargets={pingTargets}
               isPingPaused={isPingPaused}
+              showStatusBarMeter={settings.showStatusBarMeter !== false}
+              dailyDataLimitMb={settings.dailyDataLimitMb ?? 500}
               initialSubTool={toolsSubView}
               onSubToolHandled={() => setToolsSubView('hub')}
+              onToggleStatusBarMeter={(enabled) =>
+                setSettings((s) => ({ ...s, showStatusBarMeter: enabled }))
+              }
+              onChangeDailyLimitMb={(mb) =>
+                setSettings((s) => ({ ...s, dailyDataLimitMb: mb }))
+              }
               onTogglePingPause={() => setIsPingPaused((p) => !p)}
               onPingNow={() => void runPingCycle()}
               onAddPingTarget={handleAddPingTarget}

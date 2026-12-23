@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   ArrowLeft,
+  ArrowUpDown,
   Calculator,
   ChevronRight,
   Copy,
@@ -31,6 +32,7 @@ import {
   SpeedTestResult,
 } from '../types/network';
 import { calculateIpv4Subnet, countryCodeToFlag, formatRelativeTime } from '../utils/subnet';
+import { DataUsageView } from './DataUsageView';
 import { DataWasterView } from './DataWasterView';
 import { GlobalPingAnalysis } from './GlobalPingAnalysis';
 import { PingTab } from './PingTab';
@@ -47,8 +49,12 @@ interface ToolsTabProps {
   speedHistory: SpeedTestResult[];
   pingTargets: PingTarget[];
   isPingPaused: boolean;
+  showStatusBarMeter: boolean;
+  dailyDataLimitMb: number;
   initialSubTool?: ToolSubView;
   onSubToolHandled?: () => void;
+  onToggleStatusBarMeter: (enabled: boolean) => void;
+  onChangeDailyLimitMb: (mb: number) => void;
   onTogglePingPause: () => void;
   onPingNow: () => void;
   onAddPingTarget: (host: string) => void;
@@ -67,6 +73,7 @@ export type ToolSubView =
   | 'signal_strength'
   | 'video_test'
   | 'data_waster'
+  | 'data_usage'
   | 'live_ping'
   | 'global_ping'
   | 'dns_leak'
@@ -93,8 +100,12 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
   speedHistory,
   pingTargets,
   isPingPaused,
+  showStatusBarMeter,
+  dailyDataLimitMb,
   initialSubTool,
   onSubToolHandled,
+  onToggleStatusBarMeter,
+  onChangeDailyLimitMb,
   onTogglePingPause,
   onPingNow,
   onAddPingTarget,
@@ -207,6 +218,7 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
     signal_strength: 'Signal strength',
     video_test: 'Video streaming test',
     data_waster: 'Data waster',
+    data_usage: 'Data usage & meter',
     live_ping: 'Live ping',
     global_ping: 'Global ping analysis',
     dns_leak: 'DNS leak test',
@@ -257,6 +269,16 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
 
         {activeView === 'data_waster' && (
           <DataWasterView connectionType={localNet.connectionType} />
+        )}
+
+        {activeView === 'data_usage' && (
+          <DataUsageView
+            connectionType={localNet.connectionType}
+            showStatusBarMeter={showStatusBarMeter}
+            dailyDataLimitMb={dailyDataLimitMb}
+            onToggleStatusBarMeter={onToggleStatusBarMeter}
+            onChangeDailyLimitMb={onChangeDailyLimitMb}
+          />
         )}
 
         {activeView === 'live_ping' && (
@@ -695,6 +717,13 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
       subtitle: 'Controlled multi-stream download load test with safety cap.',
       icon: Flame,
       onOpen: () => setActiveView('data_waster'),
+    },
+    {
+      id: 'data_usage',
+      title: 'Data usage & speed meter',
+      subtitle: 'Live status bar speed meter and Wi-Fi / Mobile usage tracker.',
+      icon: ArrowUpDown,
+      onOpen: () => setActiveView('data_usage'),
     },
     {
       id: 'live_ping',

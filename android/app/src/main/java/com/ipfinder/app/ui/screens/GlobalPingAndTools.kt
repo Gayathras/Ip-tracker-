@@ -117,6 +117,12 @@ fun ToolsHubScreen(
                 icon = Icons.Outlined.LocalFireDepartment
             ),
             ToolHubItem(
+                view = ToolView.DATA_USAGE,
+                title = "Data usage & speed meter",
+                subtitle = "Pin live speed to the status bar & track Wi-Fi / Mobile usage.",
+                icon = Icons.Outlined.SwapVert
+            ),
+            ToolHubItem(
                 view = ToolView.LIVE_PING,
                 title = "Live ping",
                 subtitle = "Measure the latency to your targets in real time.",
@@ -272,6 +278,8 @@ fun ToolsHubScreen(
                     ToolView.DATA_WASTER -> DataWasterScreen(
                         connectionType = localNet.connectionType
                     )
+
+                    ToolView.DATA_USAGE -> DataUsageScreen()
 
                     ToolView.LIVE_PING -> PingScreen(
                         targets = pingTargets,

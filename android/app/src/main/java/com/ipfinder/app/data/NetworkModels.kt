@@ -59,6 +59,7 @@ enum class ToolView(val title: String) {
     SIGNAL_STRENGTH("Signal strength"),
     VIDEO_TEST("Video streaming test"),
     DATA_WASTER("Data waster"),
+    DATA_USAGE("Data usage & meter"),
     LIVE_PING("Live ping"),
     GLOBAL_PING("Global ping analysis"),
     DNS_LEAK("DNS leak test"),
