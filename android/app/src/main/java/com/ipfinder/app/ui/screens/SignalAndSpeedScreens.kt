@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 
-private val UploadBlue = Color(0xFF3B82F6)
+internal val UploadBlue = Color(0xFF3B82F6)
 
 private fun signalScoreColor(score: Int): Color = when {
     score >= 78 -> GreenLatency
