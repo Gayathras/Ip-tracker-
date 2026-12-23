@@ -67,6 +67,7 @@ fun ToolsHubScreen(
     pingTargets: List<PingTarget>,
     globalRegions: List<GlobalRegionNode>,
     ipLog: List<IpLogEntry>,
+    speedHistory: List<SpeedTestResult>,
     isPingPaused: Boolean,
     initialToolView: ToolView = ToolView.HUB,
     onToolViewHandled: () -> Unit = {},
@@ -75,6 +76,8 @@ fun ToolsHubScreen(
     onAddPingTarget: (String) -> Unit,
     onRemovePingTarget: (String) -> Unit,
     onClearIpLog: () -> Unit,
+    onSaveSpeedResult: (SpeedTestResult) -> Unit,
+    onClearSpeedHistory: () -> Unit,
     onCopy: (String, String) -> Unit,
     onShareText: (String) -> Unit
 ) {
@@ -89,6 +92,30 @@ fun ToolsHubScreen(
 
     if (activeView == ToolView.HUB) {
         val entries = listOf(
+            ToolHubItem(
+                view = ToolView.SPEED_TEST,
+                title = "Speed test",
+                subtitle = "Measure download, upload, ping, and jitter in real time.",
+                icon = Icons.Outlined.Speed
+            ),
+            ToolHubItem(
+                view = ToolView.SIGNAL_STRENGTH,
+                title = "Signal strength",
+                subtitle = "Check ${localNet.connectionType} RSSI dBm, link speed, and stability.",
+                icon = Icons.Outlined.SignalCellularAlt
+            ),
+            ToolHubItem(
+                view = ToolView.VIDEO_TEST,
+                title = "Video streaming test",
+                subtitle = "Check 4K, 1440p, 1080p, and 720p playback readiness.",
+                icon = Icons.Outlined.Tv
+            ),
+            ToolHubItem(
+                view = ToolView.DATA_WASTER,
+                title = "Data waster",
+                subtitle = "Controlled multi-stream download load test with safety cap.",
+                icon = Icons.Outlined.LocalFireDepartment
+            ),
             ToolHubItem(
                 view = ToolView.LIVE_PING,
                 title = "Live ping",
@@ -227,6 +254,25 @@ fun ToolsHubScreen(
 
             Box(modifier = Modifier.weight(1f)) {
                 when (activeView) {
+                    ToolView.SPEED_TEST -> SpeedTestScreen(
+                        connectionType = localNet.connectionType,
+                        history = speedHistory,
+                        onSaveResult = onSaveSpeedResult,
+                        onClearHistory = onClearSpeedHistory,
+                        onShareText = onShareText
+                    )
+
+                    ToolView.SIGNAL_STRENGTH -> SignalStrengthScreen()
+
+                    ToolView.VIDEO_TEST -> VideoStreamTestScreen(
+                        connectionType = localNet.connectionType,
+                        onShareText = onShareText
+                    )
+
+                    ToolView.DATA_WASTER -> DataWasterScreen(
+                        connectionType = localNet.connectionType
+                    )
+
                     ToolView.LIVE_PING -> PingScreen(
                         targets = pingTargets,
                         globalRegions = globalRegions,

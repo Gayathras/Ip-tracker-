@@ -6,13 +6,17 @@ import {
   ChevronRight,
   Copy,
   FileSearch,
+  Flame,
+  Gauge,
   Globe,
   History,
   Loader2,
   RefreshCw,
   Search,
   ShieldCheck,
+  Signal,
   Trash2,
+  Tv,
 } from 'lucide-react';
 import { performDnsLookup, runDnsLeakTest } from '../services/networkApi';
 import {
@@ -24,10 +28,15 @@ import {
   IpMetadata,
   LocalNetworkInfo,
   PingTarget,
+  SpeedTestResult,
 } from '../types/network';
 import { calculateIpv4Subnet, countryCodeToFlag, formatRelativeTime } from '../utils/subnet';
+import { DataWasterView } from './DataWasterView';
 import { GlobalPingAnalysis } from './GlobalPingAnalysis';
 import { PingTab } from './PingTab';
+import { SignalStrengthView } from './SignalStrengthView';
+import { SpeedTestView } from './SpeedTestView';
+import { VideoStreamTestView } from './VideoStreamTestView';
 
 interface ToolsTabProps {
   ipv4: IpMetadata;
@@ -35,6 +44,7 @@ interface ToolsTabProps {
   connectionDetails: ConnectionDetails;
   globalRegions: GlobalRegionNode[];
   ipLog: IpLogEntry[];
+  speedHistory: SpeedTestResult[];
   pingTargets: PingTarget[];
   isPingPaused: boolean;
   initialSubTool?: ToolSubView;
@@ -45,12 +55,18 @@ interface ToolsTabProps {
   onRemovePingTarget: (id: string) => void;
   onRetestRegions: () => void;
   onClearIpLog: () => void;
+  onSaveSpeedResult: (result: SpeedTestResult) => void;
+  onClearSpeedHistory: () => void;
   onCopy: (text: string, label?: string) => void;
   onShareText: (text: string) => void;
 }
 
 export type ToolSubView =
   | 'hub'
+  | 'speed_test'
+  | 'signal_strength'
+  | 'video_test'
+  | 'data_waster'
   | 'live_ping'
   | 'global_ping'
   | 'dns_leak'
@@ -74,6 +90,7 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
   connectionDetails,
   globalRegions,
   ipLog,
+  speedHistory,
   pingTargets,
   isPingPaused,
   initialSubTool,
@@ -84,6 +101,8 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
   onRemovePingTarget,
   onRetestRegions,
   onClearIpLog,
+  onSaveSpeedResult,
+  onClearSpeedHistory,
   onCopy,
   onShareText,
 }) => {
@@ -184,6 +203,10 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
 
   const VIEW_TITLES: Record<ToolSubView, string> = {
     hub: 'Tools',
+    speed_test: 'Speed test',
+    signal_strength: 'Signal strength',
+    video_test: 'Video streaming test',
+    data_waster: 'Data waster',
     live_ping: 'Live ping',
     global_ping: 'Global ping analysis',
     dns_leak: 'DNS leak test',
@@ -210,6 +233,31 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
             {VIEW_TITLES[activeView]}
           </h2>
         </div>
+
+        {activeView === 'speed_test' && (
+          <SpeedTestView
+            connectionType={localNet.connectionType}
+            history={speedHistory}
+            onSaveResult={onSaveSpeedResult}
+            onClearHistory={onClearSpeedHistory}
+            onShareText={onShareText}
+          />
+        )}
+
+        {activeView === 'signal_strength' && (
+          <SignalStrengthView localNet={localNet} />
+        )}
+
+        {activeView === 'video_test' && (
+          <VideoStreamTestView
+            connectionType={localNet.connectionType}
+            onShareText={onShareText}
+          />
+        )}
+
+        {activeView === 'data_waster' && (
+          <DataWasterView connectionType={localNet.connectionType} />
+        )}
 
         {activeView === 'live_ping' && (
           <PingTab
@@ -620,6 +668,34 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({
     icon: React.ComponentType<{ className?: string }>;
     onOpen: () => void;
   }> = [
+    {
+      id: 'speed_test',
+      title: 'Speed test',
+      subtitle: 'Measure download, upload, ping, and jitter in real time.',
+      icon: Gauge,
+      onOpen: () => setActiveView('speed_test'),
+    },
+    {
+      id: 'signal_strength',
+      title: 'Signal strength',
+      subtitle: `Check ${localNet.connectionType} quality, dBm trend, and stability.`,
+      icon: Signal,
+      onOpen: () => setActiveView('signal_strength'),
+    },
+    {
+      id: 'video_test',
+      title: 'Video streaming test',
+      subtitle: 'Check 4K, 1440p, 1080p, and 720p playback readiness.',
+      icon: Tv,
+      onOpen: () => setActiveView('video_test'),
+    },
+    {
+      id: 'data_waster',
+      title: 'Data waster',
+      subtitle: 'Controlled multi-stream download load test with safety cap.',
+      icon: Flame,
+      onOpen: () => setActiveView('data_waster'),
+    },
     {
       id: 'live_ping',
       title: 'Live ping',

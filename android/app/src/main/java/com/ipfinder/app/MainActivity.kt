@@ -168,6 +168,53 @@ private object IpLogStore {
     }
 }
 
+private object SpeedHistoryStore {
+    private const val PREFS = "ipfinder_speed_prefs"
+
+    fun load(context: Context): List<SpeedTestResult> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("results", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { idx ->
+                val o = arr.getJSONObject(idx)
+                SpeedTestResult(
+                    id = o.optString("id"),
+                    downloadMbps = o.optDouble("downloadMbps", 0.0).toFloat(),
+                    uploadMbps = o.optDouble("uploadMbps", 0.0).toFloat(),
+                    pingMs = o.optDouble("pingMs", 0.0).toFloat(),
+                    jitterMs = o.optDouble("jitterMs", 0.0).toFloat(),
+                    serverLabel = o.optString("serverLabel", "Cloudflare Edge"),
+                    connectionType = o.optString("connectionType", "Unknown"),
+                    timestampMillis = o.optLong("timestampMillis")
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun save(context: Context, items: List<SpeedTestResult>) {
+        val arr = JSONArray()
+        items.take(25).forEach { res ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", res.id)
+                    put("downloadMbps", res.downloadMbps.toDouble())
+                    put("uploadMbps", res.uploadMbps.toDouble())
+                    put("pingMs", res.pingMs.toDouble())
+                    put("jitterMs", res.jitterMs.toDouble())
+                    put("serverLabel", res.serverLabel)
+                    put("connectionType", res.connectionType)
+                    put("timestampMillis", res.timestampMillis)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("results", arr.toString())
+            .apply()
+    }
+}
+
 @Composable
 fun IpFinderBrandLogo(size: Dp = 32.dp) {
     Box(
@@ -233,6 +280,7 @@ fun IPFinderApp() {
     }
     var lookupHistory by remember { mutableStateOf<List<LookupHistoryItem>>(emptyList()) }
     var ipLog by remember { mutableStateOf(IpLogStore.load(context)) }
+    var speedHistory by remember { mutableStateOf(SpeedHistoryStore.load(context)) }
     var initialToolView by remember { mutableStateOf(ToolView.HUB) }
     var isInitialLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
@@ -668,6 +716,10 @@ fun IPFinderApp() {
                                         onCopy = ::copyToClipboard,
                                         onShareSummary = ::shareSummary,
                                         onOpenPingTab = { activeTab = NavTab.PING },
+                                        onOpenSignalTool = {
+                                            initialToolView = ToolView.SIGNAL_STRENGTH
+                                            activeTab = NavTab.TOOLS
+                                        },
                                         onUpdateVisibleCards = { updateSettings(settings.copy(visibleCards = it)) }
                                     )
 
@@ -721,6 +773,7 @@ fun IPFinderApp() {
                                         pingTargets = pingTargets,
                                         globalRegions = globalRegions,
                                         ipLog = ipLog,
+                                        speedHistory = speedHistory,
                                         isPingPaused = isPingPaused,
                                         initialToolView = initialToolView,
                                         onToolViewHandled = { initialToolView = ToolView.HUB },
@@ -743,13 +796,22 @@ fun IPFinderApp() {
                                             ipLog = emptyList()
                                             IpLogStore.save(context, emptyList())
                                         },
+                                        onSaveSpeedResult = { res ->
+                                            val next = (listOf(res) + speedHistory).take(25)
+                                            speedHistory = next
+                                            SpeedHistoryStore.save(context, next)
+                                        },
+                                        onClearSpeedHistory = {
+                                            speedHistory = emptyList()
+                                            SpeedHistoryStore.save(context, emptyList())
+                                        },
                                         onCopy = ::copyToClipboard,
                                         onShareText = { text ->
                                             val intent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, text)
                                             }
-                                            context.startActivity(Intent.createChooser(intent, "Share Ping Statistics"))
+                                            context.startActivity(Intent.createChooser(intent, "Share Report"))
                                         }
                                     )
 

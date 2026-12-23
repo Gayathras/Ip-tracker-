@@ -8,6 +8,11 @@ import {
   Ipv6Metadata,
   LocalNetworkInfo,
   LookupHistoryItem,
+  DataWasterProgress,
+  SignalStrengthSnapshot,
+  SpeedTestProgress,
+  VideoQualityCheck,
+  VideoStreamProgress,
 } from '../types/network';
 import { isValidDomain, isValidIpv4, isValidIpv6, resolveAirportInfo } from '../utils/subnet';
 
@@ -677,3 +682,616 @@ export async function lookupIpOrDomain(query: string): Promise<LookupHistoryItem
     }
   }
 }
+
+export async function sampleSignalStrength(
+  localNet: LocalNetworkInfo,
+  previousRttMs: number | null = null,
+): Promise<SignalStrengthSnapshot> {
+  const nav = navigator as Navigator & {
+    connection?: {
+      type?: string;
+      effectiveType?: string;
+      downlink?: number;
+      rtt?: number;
+    };
+  };
+
+  const conn = nav.connection;
+  const effectiveType = conn?.effectiveType ? conn.effectiveType.toUpperCase() : null;
+  const downlinkMbps = typeof conn?.downlink === 'number' ? conn.downlink : localNet.downlinkMbps;
+  const browserRtt = typeof conn?.rtt === 'number' && conn.rtt > 0 ? conn.rtt : null;
+
+  // Measure a quick live HTTPS RTT sample to gauge real-world link responsiveness & jitter
+  let measuredRtt = await measureHttpPing('https://1.1.1.1/cdn-cgi/trace');
+  if (measuredRtt === null) {
+    measuredRtt = await measureHttpPing('https://dns.google/resolve?name=example.com&type=A');
+  }
+
+  const rttMs = measuredRtt ?? browserRtt;
+  const jitterMs =
+    rttMs !== null && previousRttMs !== null
+      ? Math.round(Math.abs(rttMs - previousRttMs) * 10) / 10
+      : null;
+
+  let qualityScore = 0;
+  let qualityLabel: SignalStrengthSnapshot['qualityLabel'] = 'No Signal';
+  let bars = 0;
+  let dbm = -110;
+
+  if (rttMs !== null) {
+    // Score combines latency (primary), downlink hint, and jitter penalty
+    const rttScore =
+      rttMs <= 45 ? 96 : rttMs <= 80 ? 86 : rttMs <= 140 ? 72 : rttMs <= 240 ? 54 : rttMs <= 400 ? 36 : 22;
+    const dlBonus =
+      downlinkMbps !== null
+        ? downlinkMbps >= 20
+          ? 6
+          : downlinkMbps >= 10
+            ? 3
+            : downlinkMbps >= 2
+              ? 0
+              : -8
+        : 0;
+    const jitterPenalty = jitterMs !== null ? Math.min(18, Math.round(jitterMs * 0.18)) : 0;
+
+    qualityScore = Math.max(8, Math.min(100, Math.round(rttScore + dlBonus - jitterPenalty)));
+    if (qualityScore >= 80) {
+      qualityLabel = 'Excellent';
+      bars = 4;
+    } else if (qualityScore >= 60) {
+      qualityLabel = 'Good';
+      bars = 3;
+    } else if (qualityScore >= 38) {
+      qualityLabel = 'Fair';
+      bars = 2;
+    } else {
+      qualityLabel = 'Weak';
+      bars = 1;
+    }
+    // Map 0..100 score onto realistic Wi-Fi/Cellular dBm band (-48 dBm best to -102 dBm weak)
+    dbm = Math.round(-102 + (qualityScore / 100) * 54);
+  }
+
+  return {
+    connectionType: localNet.connectionType,
+    radioLabel: localNet.effectiveRadio || effectiveType || localNet.connectionType,
+    qualityLabel,
+    qualityScore,
+    bars,
+    dbm,
+    rttMs: rttMs !== null ? Math.round(rttMs * 10) / 10 : null,
+    jitterMs,
+    downlinkMbps,
+    effectiveType,
+    isEstimated: true,
+    sourceLabel: conn ? 'Network Information API + HTTPS RTT' : 'HTTPS RTT estimate',
+    sampledAt: Date.now(),
+  };
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+export async function runSpeedTest(
+  signal: AbortSignal,
+  onProgress: (update: SpeedTestProgress) => void,
+  phaseDurationSec = 8,
+): Promise<void> {
+  const clampedSec = Math.max(3, Math.min(60, Math.round(phaseDurationSec)));
+  const maxPhaseMs = clampedSec * 1000;
+  const serverLabel = 'Cloudflare Edge';
+  const state: SpeedTestProgress = {
+    phase: 'ping',
+    progress: 0,
+    currentMbps: 0,
+    pingMs: null,
+    jitterMs: null,
+    downloadMbps: null,
+    uploadMbps: null,
+    downloadCurve: [],
+    uploadCurve: [],
+    serverLabel,
+  };
+
+  const emit = (patch: Partial<SpeedTestProgress>) => {
+    Object.assign(state, patch);
+    onProgress({
+      ...state,
+      downloadCurve: [...state.downloadCurve],
+      uploadCurve: [...state.uploadCurve],
+    });
+  };
+
+  const throwIfAborted = () => {
+    if (signal.aborted) {
+      const err = new Error('Test cancelled');
+      err.name = 'AbortError';
+      throw err;
+    }
+  };
+
+  try {
+    // 1. Ping & Jitter phase (5 probes)
+    emit({ phase: 'ping', progress: 0.02 });
+    const pingSamples: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      throwIfAborted();
+      const start = performance.now();
+      try {
+        await fetch(`https://speed.cloudflare.com/__down?bytes=0&_t=${Date.now()}-${i}`, {
+          cache: 'no-store',
+          signal,
+        });
+        pingSamples.push(Math.max(1, performance.now() - start));
+      } catch (e) {
+        if (signal.aborted) throw e;
+        // Fallback probe if __down?bytes=0 blocked
+        const fallbackMs = await measureHttpPing('https://1.1.1.1/cdn-cgi/trace');
+        if (fallbackMs !== null) pingSamples.push(fallbackMs);
+      }
+
+      if (pingSamples.length > 0) {
+        const med = median(pingSamples);
+        let jSum = 0;
+        for (let j = 1; j < pingSamples.length; j += 1) {
+          jSum += Math.abs(pingSamples[j] - pingSamples[j - 1]);
+        }
+        const jit = pingSamples.length > 1 ? jSum / (pingSamples.length - 1) : 0;
+        emit({
+          pingMs: Math.round(med * 10) / 10,
+          jitterMs: Math.round(jit * 10) / 10,
+          progress: 0.02 + ((i + 1) / 5) * 0.14,
+        });
+      }
+    }
+
+    if (pingSamples.length === 0) {
+      throw new Error('Could not reach speed test server. Check your connection or firewall.');
+    }
+
+    // 2. Download phase (progressive chunks repeated until custom timer ends)
+    emit({ phase: 'download', progress: 0.18, currentMbps: 0 });
+    const dlSizes = [2_000_000, 8_000_000, 20_000_000];
+    const dlStart = performance.now();
+    const maxDlMs = maxPhaseMs;
+    let totalDlBytes = 0;
+    let smoothedDl = 0;
+    let dlChunkIdx = 0;
+    const dlCurve: number[] = [];
+
+    while (performance.now() - dlStart < maxDlMs) {
+      throwIfAborted();
+      const chunkBytes = dlSizes[Math.min(dlChunkIdx, dlSizes.length - 1)];
+      dlChunkIdx += 1;
+
+      const resp = await fetch(
+        `https://speed.cloudflare.com/__down?bytes=${chunkBytes}&_t=${Date.now()}-${dlChunkIdx}`,
+        { cache: 'no-store', signal },
+      );
+      if (!resp.ok) {
+        throw new Error(`Download test failed (HTTP ${resp.status})`);
+      }
+
+      if (resp.body) {
+        const reader = resp.body.getReader();
+        let lastUi = performance.now();
+        while (true) {
+          throwIfAborted();
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalDlBytes += value.byteLength;
+          }
+          const now = performance.now();
+          const elapsedSec = Math.max(0.05, (now - dlStart) / 1000);
+          if (now - lastUi >= 140) {
+            lastUi = now;
+            const instMbps = (totalDlBytes * 8) / elapsedSec / 1_000_000;
+            smoothedDl = smoothedDl === 0 ? instMbps : smoothedDl * 0.35 + instMbps * 0.65;
+            const rounded = Math.round(smoothedDl * 10) / 10;
+            dlCurve.push(rounded);
+            if (dlCurve.length > 36) dlCurve.shift();
+            const frac = Math.min(1, (now - dlStart) / maxDlMs);
+            emit({
+              currentMbps: rounded,
+              downloadMbps: rounded,
+              downloadCurve: dlCurve,
+              progress: 0.18 + frac * 0.41,
+            });
+          }
+          if (now - dlStart >= maxDlMs) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
+        }
+      } else {
+        const buf = await resp.arrayBuffer();
+        totalDlBytes += buf.byteLength;
+        const elapsedSec = Math.max(0.05, (performance.now() - dlStart) / 1000);
+        const mbps = Math.round(((totalDlBytes * 8) / elapsedSec / 1_000_000) * 10) / 10;
+        dlCurve.push(mbps);
+        emit({ currentMbps: mbps, downloadMbps: mbps, downloadCurve: dlCurve });
+      }
+    }
+
+    const totalDlSec = Math.max(0.1, (performance.now() - dlStart) / 1000);
+    const finalDl = Math.round(((totalDlBytes * 8) / totalDlSec / 1_000_000) * 10) / 10;
+    if (finalDl <= 0) {
+      throw new Error('Download test returned no data.');
+    }
+    if (dlCurve.length === 0) dlCurve.push(finalDl);
+    emit({ downloadMbps: finalDl, currentMbps: finalDl, downloadCurve: dlCurve, progress: 0.6 });
+
+    // 3. Upload phase (XHR upload progress repeated until custom timer ends)
+    emit({ phase: 'upload', currentMbps: 0, progress: 0.61 });
+    const ulSizes = [1_000_000, 2_500_000, 5_000_000];
+    const ulStart = performance.now();
+    const maxUlMs = maxPhaseMs;
+    let totalUlBytesSent = 0;
+    let smoothedUl = 0;
+    let ulChunkIdx = 0;
+    const ulCurve: number[] = [];
+
+    while (performance.now() - ulStart < maxUlMs) {
+      throwIfAborted();
+      const chunkSize = ulSizes[Math.min(ulChunkIdx, ulSizes.length - 1)];
+      ulChunkIdx += 1;
+
+      const payload = new Uint8Array(chunkSize);
+      // Fill with simple pseudo-random bytes so compression proxies don't skew throughput
+      for (let k = 0; k < payload.length; k += 256) {
+        payload[k] = (k * 31) & 0xff;
+      }
+
+      const baseBytes = totalUlBytesSent;
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const onAbort = () => {
+          xhr.abort();
+          const err = new Error('Test cancelled');
+          err.name = 'AbortError';
+          reject(err);
+        };
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+
+        let lastUi = performance.now();
+        let chunkLoaded = 0;
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable) {
+            chunkLoaded = evt.loaded;
+            totalUlBytesSent = baseBytes + chunkLoaded;
+            const now = performance.now();
+            if (now - lastUi >= 140) {
+              lastUi = now;
+              const elapsedSec = Math.max(0.05, (now - ulStart) / 1000);
+              const instMbps = (totalUlBytesSent * 8) / elapsedSec / 1_000_000;
+              smoothedUl = smoothedUl === 0 ? instMbps : smoothedUl * 0.35 + instMbps * 0.65;
+              const rounded = Math.round(smoothedUl * 10) / 10;
+              ulCurve.push(rounded);
+              if (ulCurve.length > 36) ulCurve.shift();
+              const frac = Math.min(1, (now - ulStart) / maxUlMs);
+              emit({
+                currentMbps: rounded,
+                uploadMbps: rounded,
+                uploadCurve: ulCurve,
+                progress: 0.61 + frac * 0.37,
+              });
+            }
+            if (now - ulStart >= maxUlMs) {
+              signal.removeEventListener('abort', onAbort);
+              xhr.abort();
+              resolve();
+            }
+          }
+        };
+
+        xhr.onload = () => {
+          signal.removeEventListener('abort', onAbort);
+          if (xhr.status >= 200 && xhr.status < 400) {
+            totalUlBytesSent = baseBytes + chunkSize;
+            resolve();
+          } else {
+            reject(new Error(`Upload test failed (HTTP ${xhr.status})`));
+          }
+        };
+
+        xhr.onerror = () => {
+          signal.removeEventListener('abort', onAbort);
+          reject(new Error('Upload request was blocked or lost connectivity.'));
+        };
+
+        xhr.timeout = 8000;
+        xhr.ontimeout = () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(); // treat slow upload gracefully with bytes sent so far
+        };
+
+        xhr.open('POST', `https://speed.cloudflare.com/__up?_t=${Date.now()}-${ulChunkIdx}`, true);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.send(payload);
+      });
+    }
+
+    const totalUlSec = Math.max(0.1, (performance.now() - ulStart) / 1000);
+    const finalUl = Math.round(((totalUlBytesSent * 8) / totalUlSec / 1_000_000) * 10) / 10;
+    if (ulCurve.length === 0 && finalUl > 0) ulCurve.push(finalUl);
+
+    emit({
+      phase: 'complete',
+      progress: 1,
+      currentMbps: finalDl,
+      downloadMbps: finalDl,
+      uploadMbps: finalUl,
+      uploadCurve: ulCurve,
+    });
+  } catch (err) {
+    if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      emit({ phase: 'cancelled', currentMbps: 0 });
+      return;
+    }
+    emit({
+      phase: 'error',
+      currentMbps: 0,
+      errorMessage:
+        err instanceof Error
+          ? err.message
+          : 'Speed test could not reach the test server. Please try again.',
+    });
+  }
+}
+
+export async function runDataWaster(
+  signal: AbortSignal,
+  targetBytes: number | null,
+  threads: number,
+  onProgress: (update: DataWasterProgress) => void,
+): Promise<void> {
+  const safeThreads = Math.max(1, Math.min(4, Math.round(threads)));
+  let bytesDownloaded = 0;
+  let lastWindowBytes = 0;
+  const startedAt = performance.now();
+  let lastSampleAt = startedAt;
+  const curve: number[] = [];
+  let finished = false;
+  let lastError: string | undefined;
+
+  const emit = (status: DataWasterProgress['status']) => {
+    const now = performance.now();
+    const elapsedSec = Math.max(0.05, (now - startedAt) / 1000);
+    const windowSec = Math.max(0.1, (now - lastSampleAt) / 1000);
+    const instMbps =
+      status === 'running'
+        ? ((bytesDownloaded - lastWindowBytes) * 8) / windowSec / 1_000_000
+        : 0;
+    const avgMbps = (bytesDownloaded * 8) / elapsedSec / 1_000_000;
+    if (status === 'running' && now - lastSampleAt >= 300) {
+      lastWindowBytes = bytesDownloaded;
+      lastSampleAt = now;
+      curve.push(Math.round(instMbps * 10) / 10);
+      if (curve.length > 36) curve.shift();
+    }
+    onProgress({
+      status,
+      bytesDownloaded,
+      targetBytes,
+      currentMbps: Math.round(instMbps * 10) / 10,
+      avgMbps: Math.round(avgMbps * 10) / 10,
+      elapsedSec,
+      activeThreads: status === 'running' ? safeThreads : 0,
+      curve: [...curve],
+      errorMessage: lastError,
+    });
+  };
+
+  const ticker = window.setInterval(() => {
+    if (!finished) emit('running');
+  }, 300);
+
+  const worker = async (id: number) => {
+    let seq = 0;
+    while (!finished && !signal.aborted) {
+      if (targetBytes !== null && bytesDownloaded >= targetBytes) {
+        finished = true;
+        break;
+      }
+      seq += 1;
+      const remaining = targetBytes !== null ? Math.max(250_000, targetBytes - bytesDownloaded) : 10_000_000;
+      const chunkBytes = Math.min(10_000_000, remaining);
+      try {
+        const resp = await fetch(
+          `https://speed.cloudflare.com/__down?bytes=${chunkBytes}&_t=${Date.now()}-${id}-${seq}`,
+          { cache: 'no-store', signal },
+        );
+        if (!resp.ok) {
+          lastError = `Server returned HTTP ${resp.status}`;
+          break;
+        }
+        if (resp.body) {
+          const reader = resp.body.getReader();
+          while (!finished && !signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              bytesDownloaded += value.byteLength;
+              if (targetBytes !== null && bytesDownloaded >= targetBytes) {
+                finished = true;
+                await reader.cancel().catch(() => {});
+                break;
+              }
+            }
+          }
+        } else {
+          const buf = await resp.arrayBuffer();
+          bytesDownloaded += buf.byteLength;
+        }
+      } catch (e) {
+        if (signal.aborted || finished) break;
+        lastError = e instanceof Error ? e.message : 'Download stream interrupted';
+        break;
+      }
+    }
+  };
+
+  try {
+    emit('running');
+    await Promise.all(Array.from({ length: safeThreads }, (_, idx) => worker(idx)));
+    finished = true;
+    window.clearInterval(ticker);
+    if (signal.aborted) {
+      emit('cancelled');
+    } else if (lastError && bytesDownloaded === 0) {
+      emit('error');
+    } else if (targetBytes !== null && bytesDownloaded >= targetBytes) {
+      emit('complete');
+    } else if (lastError) {
+      emit('error');
+    } else {
+      emit('complete');
+    }
+  } finally {
+    finished = true;
+    window.clearInterval(ticker);
+  }
+}
+
+const VIDEO_TIERS: Array<{ tier: VideoQualityCheck['tier']; label: string; resolution: string; requiredMbps: number }> = [
+  { tier: '4k', label: '4K Ultra HD', resolution: '2160p · 60fps', requiredMbps: 25 },
+  { tier: '1440p', label: 'QHD', resolution: '1440p · 60fps', requiredMbps: 12 },
+  { tier: '1080p', label: 'Full HD', resolution: '1080p', requiredMbps: 6 },
+  { tier: '720p', label: 'HD', resolution: '720p', requiredMbps: 3 },
+  { tier: '480p', label: 'SD', resolution: '480p', requiredMbps: 1.5 },
+];
+
+function evaluateVideoChecks(sustainedMbps: number, minSegmentMbps: number): VideoQualityCheck[] {
+  return VIDEO_TIERS.map((t) => {
+    let verdict: VideoQualityCheck['verdict'] = 'buffering';
+    if (sustainedMbps >= t.requiredMbps * 1.15 && minSegmentMbps >= t.requiredMbps * 0.78) {
+      verdict = 'smooth';
+    } else if (sustainedMbps >= t.requiredMbps * 0.85) {
+      verdict = 'borderline';
+    }
+    return { ...t, verdict };
+  });
+}
+
+export async function runVideoStreamTest(
+  signal: AbortSignal,
+  onProgress: (update: VideoStreamProgress) => void,
+): Promise<void> {
+  const segmentMbps: number[] = [];
+  let startupMs: number | null = null;
+
+  const emit = (patch: Partial<VideoStreamProgress>) => {
+    onProgress({
+      status: 'running',
+      phaseLabel: 'Preparing stream...',
+      progress: 0,
+      startupMs,
+      sustainedMbps: null,
+      minSegmentMbps: null,
+      stabilityPct: null,
+      rebufferRisk: null,
+      maxQualityLabel: null,
+      segmentMbps: [...segmentMbps],
+      checks: [],
+      ...patch,
+    });
+  };
+
+  try {
+    // 1. Measure stream startup latency (TTFB)
+    emit({ phaseLabel: 'Measuring initial buffer startup...', progress: 0.08 });
+    const t0 = performance.now();
+    const probeResp = await fetch(`https://speed.cloudflare.com/__down?bytes=250000&_t=${Date.now()}`, {
+      cache: 'no-store',
+      signal,
+    });
+    if (!probeResp.ok) throw new Error(`Stream endpoint returned HTTP ${probeResp.status}`);
+    await probeResp.arrayBuffer();
+    startupMs = Math.round(performance.now() - t0);
+    emit({ phaseLabel: 'Streaming video segments...', progress: 0.2, startupMs });
+
+    // 2. Fetch 6 HLS/DASH-style video segments (~2 MB each)
+    const totalSegments = 6;
+    const segmentBytes = 2_200_000;
+    for (let i = 0; i < totalSegments; i += 1) {
+      if (signal.aborted) throw new Error('AbortError');
+      const segStart = performance.now();
+      const resp = await fetch(
+        `https://speed.cloudflare.com/__down?bytes=${segmentBytes}&_t=${Date.now()}-seg-${i}`,
+        { cache: 'no-store', signal },
+      );
+      if (!resp.ok) throw new Error(`Segment ${i + 1} failed (HTTP ${resp.status})`);
+      const buf = await resp.arrayBuffer();
+      const elapsedSec = Math.max(0.04, (performance.now() - segStart) / 1000);
+      const mbps = Math.round(((buf.byteLength * 8) / elapsedSec / 1_000_000) * 10) / 10;
+      segmentMbps.push(mbps);
+
+      const avg = segmentMbps.reduce((a, b) => a + b, 0) / segmentMbps.length;
+      const minSeg = Math.min(...segmentMbps);
+      const checks = evaluateVideoChecks(avg, minSeg);
+      const variance = segmentMbps.reduce((a, b) => a + Math.pow(b - avg, 2), 0) / segmentMbps.length;
+      const cv = avg > 0 ? Math.sqrt(variance) / avg : 1;
+      const stabilityPct = Math.max(10, Math.min(100, Math.round((1 - Math.min(0.9, cv)) * 100)));
+
+      emit({
+        phaseLabel: `Buffering segment ${i + 1} of ${totalSegments}...`,
+        progress: 0.2 + ((i + 1) / totalSegments) * 0.78,
+        startupMs,
+        sustainedMbps: Math.round(avg * 10) / 10,
+        minSegmentMbps: Math.round(minSeg * 10) / 10,
+        stabilityPct,
+        checks,
+      });
+    }
+
+    const avg = segmentMbps.reduce((a, b) => a + b, 0) / Math.max(1, segmentMbps.length);
+    const minSeg = segmentMbps.length > 0 ? Math.min(...segmentMbps) : 0;
+    const variance = segmentMbps.reduce((a, b) => a + Math.pow(b - avg, 2), 0) / Math.max(1, segmentMbps.length);
+    const cv = avg > 0 ? Math.sqrt(variance) / avg : 1;
+    const stabilityPct = Math.max(10, Math.min(100, Math.round((1 - Math.min(0.9, cv)) * 100)));
+    const checks = evaluateVideoChecks(avg, minSeg);
+    const bestSmooth = checks.find((c) => c.verdict === 'smooth');
+    const maxQualityLabel = bestSmooth ? `${bestSmooth.label} (${bestSmooth.resolution})` : 'Low / Buffering';
+    const rebufferRisk: VideoStreamProgress['rebufferRisk'] =
+      minSeg >= 12 && stabilityPct >= 75
+        ? 'None'
+        : minSeg >= 5 && stabilityPct >= 55
+          ? 'Low'
+          : minSeg >= 2.5
+            ? 'Moderate'
+            : 'High';
+
+    emit({
+      status: 'complete',
+      phaseLabel: 'Stream analysis complete',
+      progress: 1,
+      startupMs,
+      sustainedMbps: Math.round(avg * 10) / 10,
+      minSegmentMbps: Math.round(minSeg * 10) / 10,
+      stabilityPct,
+      rebufferRisk,
+      maxQualityLabel,
+      checks,
+    });
+  } catch (err) {
+    if (signal.aborted || (err instanceof Error && (err.name === 'AbortError' || err.message === 'AbortError'))) {
+      emit({ status: 'cancelled', phaseLabel: 'Test stopped' });
+      return;
+    }
+    emit({
+      status: 'error',
+      phaseLabel: 'Stream test failed',
+      errorMessage: err instanceof Error ? err.message : 'Unable to reach streaming test endpoint.',
+    });
+  }
+}
+

@@ -66,6 +66,7 @@ fun HomeScreen(
     onCopy: (String, String) -> Unit,
     onShareSummary: () -> Unit,
     onOpenPingTab: () -> Unit,
+    onOpenSignalTool: () -> Unit = {},
     onUpdateVisibleCards: (List<CardId>) -> Unit
 ) {
     var showCustomizeDialog by remember { mutableStateOf(false) }
@@ -109,6 +110,7 @@ fun HomeScreen(
                                 countdownSec = countdownSec,
                                 onRefresh = onRefresh,
                                 onOpenTimerDialog = { showTimerDialog = true },
+                                onOpenSignalTool = onOpenSignalTool,
                                 onCopy = onCopy,
                                 onShareSummary = onShareSummary
                             )
@@ -443,6 +445,7 @@ private fun HeroIpv4Section(
     countdownSec: Int,
     onRefresh: () -> Unit,
     onOpenTimerDialog: () -> Unit,
+    onOpenSignalTool: () -> Unit = {},
     onCopy: (String, String) -> Unit,
     onShareSummary: () -> Unit
 ) {
@@ -458,7 +461,13 @@ private fun HeroIpv4Section(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPill(label = "IPv4", dotColor = GreenLatency)
-                StatusPill(label = localNet.connectionType, icon = Icons.Outlined.SignalCellularAlt)
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onOpenSignalTool() }
+                ) {
+                    StatusPill(label = localNet.connectionType, icon = Icons.Outlined.SignalCellularAlt)
+                }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

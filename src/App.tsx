@@ -39,12 +39,14 @@ import {
   LocalNetworkInfo,
   LookupHistoryItem,
   PingTarget,
+  SpeedTestResult,
   TabId,
 } from './types/network';
 
 const SETTINGS_STORAGE_KEY = 'ipfinder_settings_v1';
 const HISTORY_STORAGE_KEY = 'ipfinder_history_v1';
 const IP_LOG_STORAGE_KEY = 'ipfinder_ip_log_v1';
+const SPEED_HISTORY_STORAGE_KEY = 'ipfinder_speed_history_v1';
 
 const DEFAULT_CARDS: DashboardCardConfig[] = [
   { id: 'hero_ipv4', label: 'Public IPv4 Summary', visible: true },
@@ -125,10 +127,22 @@ function loadSavedIpLog(): IpLogEntry[] {
   }
 }
 
+function loadSavedSpeedHistory(): SpeedTestResult[] {
+  try {
+    const raw = localStorage.getItem(SPEED_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(loadSavedSettings);
   const [history, setHistory] = useState<LookupHistoryItem[]>(loadSavedHistory);
   const [ipLog, setIpLog] = useState<IpLogEntry[]>(loadSavedIpLog);
+  const [speedHistory, setSpeedHistory] = useState<SpeedTestResult[]>(loadSavedSpeedHistory);
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [toolsSubView, setToolsSubView] = useState<ToolSubView>('hub');
   const [lookupSeed, setLookupSeed] = useState<string | undefined>(undefined);
@@ -234,6 +248,14 @@ export default function App() {
       // ignore
     }
   }, [ipLog]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPEED_HISTORY_STORAGE_KEY, JSON.stringify(speedHistory));
+    } catch {
+      // ignore
+    }
+  }, [speedHistory]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -625,6 +647,14 @@ export default function App() {
                 onRetestRegions={() => void handleRetestRegions()}
                 onUpdateCards={(cards) => setSettings((s) => ({ ...s, cards }))}
                 onOpenPingTab={() => setActiveTab('ping')}
+                onOpenSignalTool={() => {
+                  setToolsSubView('signal_strength');
+                  setActiveTab('tools');
+                }}
+                onOpenSpeedTool={() => {
+                  setToolsSubView('speed_test');
+                  setActiveTab('tools');
+                }}
               />
             </div>
 
@@ -699,6 +729,7 @@ export default function App() {
               connectionDetails={connectionDetails}
               globalRegions={globalRegions}
               ipLog={ipLog}
+              speedHistory={speedHistory}
               pingTargets={pingTargets}
               isPingPaused={isPingPaused}
               initialSubTool={toolsSubView}
@@ -709,8 +740,12 @@ export default function App() {
               onRemovePingTarget={handleRemovePingTarget}
               onRetestRegions={() => void handleRetestRegions()}
               onClearIpLog={() => setIpLog([])}
+              onSaveSpeedResult={(res) =>
+                setSpeedHistory((prev) => [res, ...prev].slice(0, 25))
+              }
+              onClearSpeedHistory={() => setSpeedHistory([])}
               onCopy={(txt, lbl) => void handleCopy(txt, lbl)}
-              onShareText={(txt) => void handleCopy(txt, 'Ping statistics')}
+              onShareText={(txt) => void handleCopy(txt, 'Speed / Ping report')}
             />
           </div>
         )}

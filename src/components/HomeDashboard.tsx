@@ -54,6 +54,8 @@ interface HomeDashboardProps {
   onRetestRegions: () => void;
   onUpdateCards: (cards: DashboardCardConfig[]) => void;
   onOpenPingTab: () => void;
+  onOpenSignalTool?: () => void;
+  onOpenSpeedTool?: () => void;
 }
 
 interface SpinningOctetProps {
@@ -212,6 +214,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onRetestRegions,
   onUpdateCards,
   onOpenPingTab,
+  onOpenSignalTool,
+  onOpenSpeedTool,
 }) => {
   const [openMenu, setOpenMenu] = useState<CardId | null>(null);
   const [showCustomizeModal, setShowCustomizeModal] = useState(false);
@@ -330,10 +334,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   <span>IPv4</span>
                 </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white dark:bg-[#181C26] border border-slate-200/90 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200">
+                <button
+                  type="button"
+                  onClick={() => onOpenSignalTool?.()}
+                  title="Open Signal strength monitor"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white dark:bg-[#181C26] border border-slate-200/90 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                >
                   <Signal className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                   <span>{localNet.connectionType}</span>
-                </span>
+                </button>
                 {ipv4.isFallback && (
                   <span className="text-xs text-amber-700 dark:text-amber-400 font-medium">
                     · Offline snapshot
@@ -689,6 +698,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <MoreHorizontal className="w-4 h-4" />
                 </button>
                 {renderMenu('local_network', [
+                  ...(onOpenSignalTool ? [{ label: 'Check signal strength', onClick: onOpenSignalTool }] : []),
+                  ...(onOpenSpeedTool ? [{ label: 'Run speed test', onClick: onOpenSpeedTool }] : []),
                   { label: 'Copy Local IPv4', onClick: () => onCopy(localNet.localIpv4, 'Local IPv4') },
                   { label: 'Copy DNS servers', onClick: () => onCopy(localNet.dnsServers.join(', '), 'DNS servers') },
                 ])}

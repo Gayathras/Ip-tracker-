@@ -55,6 +55,10 @@ data class PingTarget(
 
 enum class ToolView(val title: String) {
     HUB("Tools"),
+    SPEED_TEST("Speed test"),
+    SIGNAL_STRENGTH("Signal strength"),
+    VIDEO_TEST("Video streaming test"),
+    DATA_WASTER("Data waster"),
     LIVE_PING("Live ping"),
     GLOBAL_PING("Global ping analysis"),
     DNS_LEAK("DNS leak test"),
@@ -162,3 +166,102 @@ data class AppSettings(
     val dataSource: String = "auto",
     val visibleCards: List<CardId> = CardId.entries.toList()
 )
+
+data class SignalStrengthInfo(
+    val connectionType: String = "Unknown",
+    val radioLabel: String = "Unknown",
+    val qualityLabel: String = "Unknown",
+    val qualityScore: Int = 0, // 0..100
+    val bars: Int = 0, // 0..4
+    val dbm: Int? = null,
+    val linkSpeedMbps: Int? = null,
+    val txLinkSpeedMbps: Int? = null,
+    val rxLinkSpeedMbps: Int? = null,
+    val frequencyMhz: Int? = null,
+    val bandLabel: String? = null,
+    val downstreamBandwidthKbps: Int? = null,
+    val upstreamBandwidthKbps: Int? = null,
+    val sourceLabel: String = "System API",
+    val isEstimated: Boolean = false,
+    val sampledAtMillis: Long = System.currentTimeMillis()
+)
+
+enum class SpeedTestPhase {
+    IDLE,
+    PING,
+    DOWNLOAD,
+    UPLOAD,
+    COMPLETE,
+    ERROR,
+    CANCELLED
+}
+
+data class SpeedTestProgress(
+    val phase: SpeedTestPhase = SpeedTestPhase.IDLE,
+    val progress: Float = 0f,
+    val currentMbps: Float = 0f,
+    val pingMs: Float? = null,
+    val jitterMs: Float? = null,
+    val downloadMbps: Float? = null,
+    val uploadMbps: Float? = null,
+    val downloadCurve: List<Float> = emptyList(),
+    val uploadCurve: List<Float> = emptyList(),
+    val serverLabel: String = "Cloudflare Edge",
+    val errorMessage: String? = null
+)
+
+data class SpeedTestResult(
+    val id: String,
+    val downloadMbps: Float,
+    val uploadMbps: Float,
+    val pingMs: Float,
+    val jitterMs: Float,
+    val serverLabel: String,
+    val connectionType: String,
+    val timestampMillis: Long
+)
+
+enum class ToolRunStatus {
+    IDLE,
+    RUNNING,
+    COMPLETE,
+    CANCELLED,
+    ERROR
+}
+
+data class DataWasterProgress(
+    val status: ToolRunStatus = ToolRunStatus.IDLE,
+    val bytesDownloaded: Long = 0L,
+    val targetBytes: Long? = null,
+    val currentMbps: Float = 0f,
+    val avgMbps: Float = 0f,
+    val elapsedSec: Float = 0f,
+    val activeThreads: Int = 0,
+    val curve: List<Float> = emptyList(),
+    val errorMessage: String? = null
+)
+
+data class VideoQualityCheck(
+    val tier: String,
+    val label: String,
+    val resolution: String,
+    val requiredMbps: Float,
+    val verdict: String // "smooth", "borderline", "buffering"
+)
+
+data class VideoStreamProgress(
+    val status: ToolRunStatus = ToolRunStatus.IDLE,
+    val phaseLabel: String = "Ready to test streaming",
+    val progress: Float = 0f,
+    val startupMs: Int? = null,
+    val sustainedMbps: Float? = null,
+    val minSegmentMbps: Float? = null,
+    val stabilityPct: Int? = null,
+    val rebufferRisk: String? = null,
+    val maxQualityLabel: String? = null,
+    val segmentMbps: List<Float> = emptyList(),
+    val checks: List<VideoQualityCheck> = emptyList(),
+    val errorMessage: String? = null
+)
+
+

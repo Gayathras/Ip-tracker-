@@ -164,3 +164,95 @@ export interface AppSettings {
   dataSource: DataSourcePreference;
   cards: DashboardCardConfig[];
 }
+
+export interface SignalStrengthSnapshot {
+  connectionType: ConnectionType;
+  radioLabel: string;
+  qualityLabel: 'Excellent' | 'Good' | 'Fair' | 'Weak' | 'No Signal';
+  qualityScore: number; // 0..100
+  bars: number; // 0..4
+  dbm: number; // estimated dBm on Web, e.g. -52..-105
+  rttMs: number | null;
+  jitterMs: number | null;
+  downlinkMbps: number | null;
+  effectiveType: string | null;
+  isEstimated: boolean;
+  sourceLabel: string;
+  sampledAt: number;
+}
+
+export type SpeedTestPhase =
+  | 'idle'
+  | 'ping'
+  | 'download'
+  | 'upload'
+  | 'complete'
+  | 'error'
+  | 'cancelled';
+
+export interface SpeedTestProgress {
+  phase: SpeedTestPhase;
+  progress: number; // 0..1 overall or within phase
+  currentMbps: number;
+  pingMs: number | null;
+  jitterMs: number | null;
+  downloadMbps: number | null;
+  uploadMbps: number | null;
+  downloadCurve: number[];
+  uploadCurve: number[];
+  serverLabel: string;
+  errorMessage?: string;
+}
+
+export interface SpeedTestResult {
+  id: string;
+  downloadMbps: number;
+  uploadMbps: number;
+  pingMs: number;
+  jitterMs: number;
+  serverLabel: string;
+  connectionType: ConnectionType;
+  timestamp: number;
+  durationSec?: number;
+}
+
+export type ToolStatus = 'idle' | 'running' | 'complete' | 'cancelled' | 'error';
+
+export interface DataWasterProgress {
+  status: ToolStatus;
+  bytesDownloaded: number;
+  targetBytes: number | null; // null = unlimited
+  currentMbps: number;
+  avgMbps: number;
+  elapsedSec: number;
+  activeThreads: number;
+  curve: number[];
+  errorMessage?: string;
+}
+
+export type VideoQualityTier = '4k' | '1440p' | '1080p' | '720p' | '480p';
+
+export interface VideoQualityCheck {
+  tier: VideoQualityTier;
+  label: string;
+  resolution: string;
+  requiredMbps: number;
+  verdict: 'smooth' | 'borderline' | 'buffering';
+}
+
+export interface VideoStreamProgress {
+  status: ToolStatus;
+  phaseLabel: string;
+  progress: number; // 0..1
+  startupMs: number | null;
+  sustainedMbps: number | null;
+  minSegmentMbps: number | null;
+  stabilityPct: number | null;
+  rebufferRisk: 'None' | 'Low' | 'Moderate' | 'High' | null;
+  maxQualityLabel: string | null;
+  segmentMbps: number[];
+  checks: VideoQualityCheck[];
+  errorMessage?: string;
+}
+
+
