@@ -81,18 +81,24 @@ class SpeedMonitorService : Service() {
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            // Remove legacy IMPORTANCE_LOW channel so Android does not hide the status bar icon
+            try {
+                nm?.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+            } catch (_: Exception) {
+            }
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Live Network Speed Meter",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Shows live download and upload speed in the status bar and daily data usage."
+                description = "Shows live download speed directly in the status bar and daily data usage."
                 setShowBadge(false)
                 enableVibration(false)
                 enableLights(false)
                 setSound(null, null)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.createNotificationChannel(channel)
         }
     }
@@ -136,10 +142,10 @@ class SpeedMonitorService : Service() {
             .setContentIntent(openPending)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, "Stop", stopPending)
             .build()
     }
@@ -149,27 +155,29 @@ class SpeedMonitorService : Service() {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
+        val condensedBold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
         val valueTextSize = when {
-            valueLine.length >= 4 -> 42f
-            valueLine.length == 3 -> 52f
-            else -> 60f
+            valueLine.length >= 4 -> 46f
+            valueLine.length == 3 -> 56f
+            valueLine.length == 2 -> 64f
+            else -> 68f
         }
 
         val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
             textSize = valueTextSize
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            typeface = condensedBold
         }
         val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
-            textSize = 27f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 30f
+            typeface = condensedBold
         }
 
-        canvas.drawText(valueLine, size / 2f, 54f, valuePaint)
-        canvas.drawText(unitLine, size / 2f, 86f, unitPaint)
+        canvas.drawText(valueLine, size / 2f, 56f, valuePaint)
+        canvas.drawText(unitLine, size / 2f, 89f, unitPaint)
         return bmp
     }
 
@@ -180,7 +188,8 @@ class SpeedMonitorService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "ipfinder_speed_meter_channel"
+        private const val LEGACY_CHANNEL_ID = "ipfinder_speed_meter_channel"
+        const val CHANNEL_ID = "ipfinder_speed_meter_channel_v2"
         const val NOTIFICATION_ID = 4207
         const val ACTION_STOP = "com.ipfinder.app.ACTION_STOP_SPEED_METER"
         const val EXTRA_OPEN_TOOL = "extra_open_tool"

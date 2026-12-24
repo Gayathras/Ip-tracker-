@@ -536,6 +536,9 @@ object NetworkRepository {
         .writeTimeout(12, TimeUnit.SECONDS)
         .build()
 
+    private val browserUserAgent =
+        "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
     private data class DownloadMirror(
         val id: String,
         val label: String,
@@ -546,21 +549,37 @@ object NetworkRepository {
 
     private val downloadMirrors = listOf(
         DownloadMirror("cachefly-100", "CacheFly CDN", "https://cachefly.cachefly.net/100mb.test", isLarge = true),
+        DownloadMirror("cloudflare", "Cloudflare Edge", "https://speed.cloudflare.com/__down", isLarge = true, isCloudflareDown = true),
         DownloadMirror("cachefly-10", "CacheFly CDN", "https://cachefly.cachefly.net/10mb.test", isLarge = false),
-        DownloadMirror("ovh-100", "OVH Edge", "https://proof.ovh.net/files/100Mb.dat", isLarge = true),
-        DownloadMirror("ovh-10", "OVH Edge", "https://proof.ovh.net/files/10Mb.dat", isLarge = false),
-        DownloadMirror("cloudflare", "Cloudflare Edge", "https://speed.cloudflare.com/__down", isLarge = true, isCloudflareDown = true)
+        DownloadMirror("ovh-us-100", "OVH US", "https://proof.ovh.us/files/100Mb.dat", isLarge = true),
+        DownloadMirror("ovh-eu-100", "OVH Edge", "https://proof.ovh.net/files/100Mb.dat", isLarge = true)
     )
 
     private val mirrorCooldownUntil = ConcurrentHashMap<String, Long>()
 
-    private fun openResilientDownloadStream(hintBytes: Long, seq: Int): Pair<Response, String> {
+    private fun openResilientDownloadStream(hintBytes: Long, seq: Int): Triple<Response, String, String> {
         val now = System.currentTimeMillis()
         val preferLarge = hintBytes >= 10_000_000L
         val sorted = if (preferLarge) {
-            downloadMirrors.sortedBy { if (it.isLarge && !it.isCloudflareDown) 0 else if (!it.isCloudflareDown) 1 else 2 }
+            downloadMirrors.sortedBy {
+                when (it.id) {
+                    "cachefly-100" -> 0
+                    "cloudflare" -> 1
+                    "ovh-us-100" -> 2
+                    "cachefly-10" -> 3
+                    else -> 4
+                }
+            }
         } else {
-            downloadMirrors.sortedBy { if (!it.isLarge && !it.isCloudflareDown) 0 else if (!it.isCloudflareDown) 1 else 2 }
+            downloadMirrors.sortedBy {
+                when (it.id) {
+                    "cachefly-10" -> 0
+                    "cloudflare" -> 1
+                    "cachefly-100" -> 2
+                    "ovh-us-100" -> 3
+                    else -> 4
+                }
+            }
         }
         val available = sorted.filter { (mirrorCooldownUntil[it.id] ?: 0L) <= now }
         val candidates = if (available.isNotEmpty()) available else sorted
@@ -568,23 +587,37 @@ object NetworkRepository {
         var lastErr = "All speed test mirrors are unreachable."
 
         for (mirror in candidates) {
-            val sep = if (mirror.baseUrl.contains("?")) "&" else "?"
             val url = if (mirror.isCloudflareDown) {
                 val cfBytes = hintBytes.coerceIn(500_000L, 50_000_000L)
                 "${mirror.baseUrl}?bytes=$cfBytes&_t=$now-$seq"
             } else {
-                "${mirror.baseUrl}${sep}_t=$now-$seq"
+                mirror.baseUrl
             }
             try {
                 val req = Request.Builder()
                     .url(url)
+                    .header("User-Agent", browserUserAgent)
+                    .header("Accept", "*/*")
+                    .header("Accept-Encoding", "identity")
                     .header("Cache-Control", "no-store")
                     .build()
                 val resp = speedClient.newCall(req).execute()
-                if (resp.isSuccessful && resp.body != null) {
-                    return Pair(resp, mirror.label)
-                }
                 val code = resp.code
+                val body = resp.body
+                if (resp.isSuccessful && body != null) {
+                    val contentType = resp.header("Content-Type")?.lowercase() ?: ""
+                    val contentLen = body.contentLength()
+                    val isStubHtml = contentType.contains("text/html")
+                    val isTooSmall = contentLen in 0L..499_999L
+                    if (!isStubHtml && !isTooSmall) {
+                        return Triple(resp, mirror.label, mirror.id)
+                    }
+                    // Mirror returned a stub/HTML page instead of binary payload (e.g. bot/UA filter)
+                    mirrorCooldownUntil[mirror.id] = now + 120_000L
+                    lastErr = "${mirror.label} returned unexpected response (${contentLen}B)"
+                    resp.close()
+                    continue
+                }
                 if (code == 429) {
                     saw429 = true
                     val retrySec = resp.header("Retry-After")?.toLongOrNull()?.coerceIn(10L, 300L) ?: 60L
@@ -873,21 +906,24 @@ object NetworkRepository {
             var totalDlBytes = 0L
             var smoothedDl = 0f
             var dlChunkIdx = 0
+            var tinyStreamCount = 0
             val dlCurve = mutableListOf<Float>()
             val buffer = ByteArray(64 * 1024)
 
             while (System.nanoTime() - dlStartNs < maxDlNs) {
                 currentCoroutineContext().ensureActive()
                 dlChunkIdx += 1
-                val (resp, mirrorLabel) = openResilientDownloadStream(100_000_000L, dlChunkIdx)
+                val (resp, mirrorLabel, mirrorId) = openResilientDownloadStream(100_000_000L, dlChunkIdx)
                 activeServer = mirrorLabel
-                resp.use { r ->
-                    val input = r.body?.byteStream() ?: return@use
+                val chunkBytes = resp.use { r ->
+                    val input = r.body?.byteStream() ?: return@use 0L
+                    var readThisResp = 0L
                     var lastEmitNs = System.nanoTime()
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read == -1) break
+                        readThisResp += read
                         totalDlBytes += read
                         val nowNs = System.nanoTime()
                         if (nowNs - lastEmitNs >= 140_000_000L) {
@@ -911,6 +947,16 @@ object NetworkRepository {
                         }
                         if (nowNs - dlStartNs >= maxDlNs) break
                     }
+                    readThisResp
+                }
+                if (chunkBytes < 100_000L && System.nanoTime() - dlStartNs < maxDlNs) {
+                    mirrorCooldownUntil[mirrorId] = System.currentTimeMillis() + 60_000L
+                    tinyStreamCount += 1
+                    if (tinyStreamCount >= 5) {
+                        throw IllegalStateException("Download mirror closed prematurely. Please try again.")
+                    }
+                } else {
+                    tinyStreamCount = 0
                 }
             }
 
@@ -983,6 +1029,7 @@ object NetworkRepository {
 
                 val req = Request.Builder()
                     .url("https://speed.cloudflare.com/__up?_t=${System.currentTimeMillis()}-$ulChunkIdx")
+                    .header("User-Agent", browserUserAgent)
                     .post(body)
                     .build()
                 try {
@@ -1116,19 +1163,25 @@ object NetworkRepository {
                             }
                             val hintBytes = minOf(100_000_000L, remaining)
                             try {
-                                val (resp, _) = openResilientDownloadStream(hintBytes, id * 1000 + seq)
-                                resp.use { r ->
-                                    val stream = r.body?.byteStream() ?: return@use
+                                val (resp, _, mirrorId) = openResilientDownloadStream(hintBytes, id * 1000 + seq)
+                                val streamRead = resp.use { r ->
+                                    val stream = r.body?.byteStream() ?: return@use 0L
+                                    var readThisResp = 0L
                                     while (!finished.get()) {
                                         currentCoroutineContext().ensureActive()
                                         val read = stream.read(buf)
                                         if (read == -1) break
+                                        readThisResp += read
                                         val updated = totalBytes.addAndGet(read.toLong())
                                         if (targetBytes != null && updated >= targetBytes) {
                                             finished.set(true)
                                             break
                                         }
                                     }
+                                    readThisResp
+                                }
+                                if (streamRead < 100_000L && !finished.get()) {
+                                    mirrorCooldownUntil[mirrorId] = System.currentTimeMillis() + 60_000L
                                 }
                             } catch (ce: kotlinx.coroutines.CancellationException) {
                                 throw ce
@@ -1195,73 +1248,89 @@ object NetworkRepository {
             val totalSegments = 6
             val targetSegBytes = 2_200_000L
             val maxSegNs = 1_500_000_000L
+            val minSegNs = 120_000_000L
             val buf = ByteArray(64 * 1024)
-            val openStartNs = System.nanoTime()
-            val (resp, mirrorLabel) = openResilientDownloadStream(100_000_000L, 1)
+            var mirrorAttempts = 0
 
-            resp.use { r ->
-                val input = r.body?.byteStream()
-                    ?: throw IllegalStateException("Empty video stream response")
-                var segIndex = 0
-                var segBytes = 0L
-                var segStartNs = System.nanoTime()
-                var firstChunkSeen = false
+            while (segments.isEmpty() && mirrorAttempts < 3) {
+                currentCoroutineContext().ensureActive()
+                mirrorAttempts += 1
+                val openStartNs = System.nanoTime()
+                val (resp, mirrorLabel, mirrorId) = openResilientDownloadStream(100_000_000L, mirrorAttempts)
 
-                while (segIndex < totalSegments) {
-                    currentCoroutineContext().ensureActive()
-                    val read = input.read(buf)
-                    if (read == -1) {
-                        if (segBytes > 0L) {
-                            val sec = ((System.nanoTime() - segStartNs) / 1_000_000_000.0).coerceAtLeast(0.04)
+                val totalRead = resp.use { r ->
+                    val input = r.body?.byteStream()
+                        ?: throw IllegalStateException("Empty video stream response")
+                    var segIndex = 0
+                    var segBytes = 0L
+                    var readAll = 0L
+                    var segStartNs = System.nanoTime()
+                    var firstChunkSeen = false
+
+                    while (segIndex < totalSegments) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buf)
+                        if (read == -1) {
+                            if (segBytes >= 100_000L) {
+                                val sec = ((System.nanoTime() - segStartNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                                val mbps = (((segBytes * 8.0) / sec / 1_000_000.0) * 10.0).toInt() / 10f
+                                segments.add(mbps)
+                            }
+                            break
+                        }
+                        readAll += read
+                        if (!firstChunkSeen) {
+                            firstChunkSeen = true
+                            startupMs = ((System.nanoTime() - openStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
+                            segStartNs = System.nanoTime()
+                            onProgress(
+                                VideoStreamProgress(
+                                    status = ToolRunStatus.RUNNING,
+                                    phaseLabel = "Buffering from $mirrorLabel...",
+                                    progress = 0.16f,
+                                    startupMs = startupMs
+                                )
+                            )
+                        }
+                        segBytes += read
+                        val nowNs = System.nanoTime()
+                        val segElapsedNs = nowNs - segStartNs
+                        if ((segBytes >= targetSegBytes && segElapsedNs >= minSegNs) || (segElapsedNs >= maxSegNs && segBytes > 0L)) {
+                            val sec = (segElapsedNs / 1_000_000_000.0).coerceAtLeast(0.05)
                             val mbps = (((segBytes * 8.0) / sec / 1_000_000.0) * 10.0).toInt() / 10f
                             segments.add(mbps)
+                            segIndex += 1
+                            segBytes = 0L
+                            segStartNs = nowNs
+
+                            val avg = segments.average().toFloat()
+                            val minSeg = segments.minOrNull() ?: 0f
+                            val variance = segments.map { (it - avg) * (it - avg) }.average().toFloat()
+                            val cv = if (avg > 0f) sqrt(variance.toDouble()).toFloat() / avg else 1f
+                            val stability = ((1f - cv.coerceAtMost(0.9f)) * 100f).toInt().coerceIn(10, 100)
+                            val checks = evaluateVideoChecks(avg, minSeg)
+
+                            onProgress(
+                                VideoStreamProgress(
+                                    status = ToolRunStatus.RUNNING,
+                                    phaseLabel = "Buffered segment $segIndex of $totalSegments ($mirrorLabel)...",
+                                    progress = 0.2f + (segIndex.toFloat() / totalSegments) * 0.78f,
+                                    startupMs = startupMs,
+                                    sustainedMbps = (avg * 10f).toInt() / 10f,
+                                    minSegmentMbps = (minSeg * 10f).toInt() / 10f,
+                                    stabilityPct = stability,
+                                    segmentMbps = segments.toList(),
+                                    checks = checks
+                                )
+                            )
                         }
-                        break
                     }
-                    if (!firstChunkSeen) {
-                        firstChunkSeen = true
-                        startupMs = ((System.nanoTime() - openStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
-                        segStartNs = System.nanoTime()
-                        onProgress(
-                            VideoStreamProgress(
-                                status = ToolRunStatus.RUNNING,
-                                phaseLabel = "Buffering from $mirrorLabel...",
-                                progress = 0.16f,
-                                startupMs = startupMs
-                            )
-                        )
-                    }
-                    segBytes += read
-                    val nowNs = System.nanoTime()
-                    if (segBytes >= targetSegBytes || nowNs - segStartNs >= maxSegNs) {
-                        val sec = ((nowNs - segStartNs) / 1_000_000_000.0).coerceAtLeast(0.04)
-                        val mbps = (((segBytes * 8.0) / sec / 1_000_000.0) * 10.0).toInt() / 10f
-                        segments.add(mbps)
-                        segIndex += 1
-                        segBytes = 0L
-                        segStartNs = nowNs
-
-                        val avg = segments.average().toFloat()
-                        val minSeg = segments.minOrNull() ?: 0f
-                        val variance = segments.map { (it - avg) * (it - avg) }.average().toFloat()
-                        val cv = if (avg > 0f) sqrt(variance.toDouble()).toFloat() / avg else 1f
-                        val stability = ((1f - cv.coerceAtMost(0.9f)) * 100f).toInt().coerceIn(10, 100)
-                        val checks = evaluateVideoChecks(avg, minSeg)
-
-                        onProgress(
-                            VideoStreamProgress(
-                                status = ToolRunStatus.RUNNING,
-                                phaseLabel = "Buffered segment $segIndex of $totalSegments ($mirrorLabel)...",
-                                progress = 0.2f + (segIndex.toFloat() / totalSegments) * 0.78f,
-                                startupMs = startupMs,
-                                sustainedMbps = (avg * 10f).toInt() / 10f,
-                                minSegmentMbps = (minSeg * 10f).toInt() / 10f,
-                                stabilityPct = stability,
-                                segmentMbps = segments.toList(),
-                                checks = checks
-                            )
-                        )
-                    }
+                    readAll
+                }
+                if (segments.isEmpty() || totalRead < 100_000L) {
+                    mirrorCooldownUntil[mirrorId] = System.currentTimeMillis() + 120_000L
+                    segments.clear()
+                    startupMs = null
                 }
             }
 

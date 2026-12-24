@@ -63,7 +63,20 @@ async function openResilientDownloadStream(
         signal,
       });
       if (resp.ok) {
-        return { response: resp, mirrorName: mirror.name };
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        const contentLen = Number(resp.headers.get('content-length') || '0');
+        const isStubHtml = contentType.includes('text/html');
+        const isTooSmall = contentLen > 0 && contentLen < 500_000;
+        if (!isStubHtml && !isTooSmall) {
+          return { response: resp, mirrorName: mirror.name };
+        }
+        try {
+          await resp.body?.cancel();
+        } catch {
+          // ignore
+        }
+        mirrorCooldownUntil.set(mirror.name, Date.now() + 120_000);
+        continue;
       }
       lastStatus = resp.status;
       if (resp.status === 429) {
@@ -1292,6 +1305,7 @@ export async function runVideoStreamTest(
     const totalSegments = 6;
     const segmentTargetBytes = 2_200_000;
     const maxSegMs = 1500;
+    const minSegMs = 120;
 
     if (resp.body) {
       const reader = resp.body.getReader();
@@ -1301,7 +1315,13 @@ export async function runVideoStreamTest(
       while (segmentMbps.length < totalSegments) {
         if (signal.aborted) throw new Error('AbortError');
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          if (segBytes >= 100_000 && segStart > 0) {
+            const sec = Math.max(0.05, (performance.now() - segStart) / 1000);
+            segmentMbps.push(Math.round(((segBytes * 8) / sec / 1_000_000) * 10) / 10);
+          }
+          break;
+        }
         const now = performance.now();
         if (startupMs === null) {
           startupMs = Math.max(1, Math.round(now - t0));
@@ -1313,8 +1333,8 @@ export async function runVideoStreamTest(
           trafficTracker.recordRx(value.byteLength);
         }
         const segElapsedMs = now - segStart;
-        if (segBytes >= segmentTargetBytes || (segElapsedMs >= maxSegMs && segBytes > 0)) {
-          const sec = Math.max(0.04, segElapsedMs / 1000);
+        if ((segBytes >= segmentTargetBytes && segElapsedMs >= minSegMs) || (segElapsedMs >= maxSegMs && segBytes > 0)) {
+          const sec = Math.max(0.05, segElapsedMs / 1000);
           const mbps = Math.round(((segBytes * 8) / sec / 1_000_000) * 10) / 10;
           segmentMbps.push(mbps);
           segBytes = 0;
